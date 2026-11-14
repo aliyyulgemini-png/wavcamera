@@ -28,8 +28,12 @@ import {
   formatCurrency,
   formatDate,
 } from "../../../../../components/owner/payroll-shared.jsx";
+
 import notify from "../../../../../lib/notify.js";
 import { normalizeApiError } from "../../../../../lib/api/errors.js";
+import EmployeeContracts, {
+  CONTRACT_STATUS,
+} from "../../../../../components/owner/employee-contract.jsx";
 
 /* -------------------------------------------------------------------------- */
 /*  Design rules (SAMAKAN DENGAN INVOICE)                                     */
@@ -365,7 +369,7 @@ function EmployeeForm({ employee }) {
       <div>
         <h2 className="text-lg font-bold text-second">Data karyawan</h2>
         <p className="mt-2 text-pretty text-sm text-second/60">
-          Hanya perubahan yang akan dikirim.
+          Hanya perubahan yang akan dikirim. Kontrak diatur di panel Kontrak.
         </p>
       </div>
 
@@ -874,7 +878,8 @@ function DeleteEmployeeModal({ employee, busy, onClose, onConfirm }) {
               {employee.name}
             </span>{" "}
             akan dihapus <span className="font-semibold">permanen</span> beserta
-            seluruh riwayat absennya. Tindakan ini tidak bisa dibatalkan.
+            seluruh riwayat absen dan kontraknya. Tindakan ini tidak bisa
+            dibatalkan.
           </p>
           <p>
             Jika riwayat absen masih dibutuhkan, nonaktifkan saja karyawan ini
@@ -897,7 +902,7 @@ function DeleteEmployeeModal({ employee, busy, onClose, onConfirm }) {
             className={`size-4 shrink-0 cursor-pointer accent-second2 ${FOCUS_RING}`}
           />
           <span className="text-sm font-semibold text-second">
-            Saya mengerti riwayat absen ikut terhapus permanen
+            Saya mengerti riwayat absen dan kontrak ikut terhapus permanen
           </span>
         </label>
 
@@ -977,8 +982,8 @@ function DeletePanel({ employee }) {
       <h2 className="text-lg font-bold text-second2">Zona berbahaya</h2>
 
       <p className="text-sm leading-relaxed text-second/60">
-        Hapus karyawan beserta seluruh riwayat absennya secara permanen. Untuk
-        menyimpan riwayat, nonaktifkan saja.
+        Hapus karyawan beserta seluruh riwayat absen dan kontraknya secara
+        permanen. Untuk menyimpan riwayat, nonaktifkan saja.
       </p>
 
       <button
@@ -1073,6 +1078,8 @@ export default function EmployeeDetailPage() {
     label: employee.status ?? "—",
     tone: "muted",
   };
+  const contract =
+    CONTRACT_STATUS[employee.contract_status] ?? CONTRACT_STATUS.NONE;
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-screen-xl flex-col gap-8 bg-primary pb-16">
@@ -1101,6 +1108,12 @@ export default function EmployeeDetailPage() {
                   <Tag tone="strong">ID {employee.display_id}</Tag>
                 )}
                 <Tag tone={status.tone}>{status.label}</Tag>
+                {employee.contract_status &&
+                  employee.contract_status !== "NONE" && (
+                    <Tag tone={contract.tone}>
+                      Kontrak {contract.label.toLowerCase()}
+                    </Tag>
+                  )}
                 {employee.linked_to_user && <Tag tone="muted">Akun admin</Tag>}
               </div>
             </div>
@@ -1136,6 +1149,8 @@ export default function EmployeeDetailPage() {
               </InfoRow>
             </dl>
           </section>
+
+          <EmployeeContracts employee={employee} />
 
           <ResendPanel employee={employee} />
 

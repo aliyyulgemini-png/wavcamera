@@ -1,6 +1,12 @@
 import { ResponseError } from "../../error/response-error.js";
 import { prisma } from "../../lib/database.js";
 import { getAllowedOrigins } from "../../utils/auth-cookies.js";
+import {
+  assertContractPeriod,
+  currentContract,
+  serializeContracts,
+  toDate,
+} from "../../utils/contract.js";
 import { sendMail } from "../../utils/mailer.js";
 import { generateToken, hashToken } from "../../utils/secret.js";
 import {
@@ -30,15 +36,35 @@ const SELECT = {
   email_verified_at: true,
   verify_sent_at: true,
   created_at: true,
+  contracts: {
+    select: {
+      id: true,
+      employee_id: true,
+      start_date: true,
+      end_date: true,
+      note: true,
+      created_at: true,
+    },
+    orderBy: { start_date: "asc" },
+  },
 };
 
-const serialize = ({ pin_hash, user_id, ...employee }) => {
+const serialize = ({ pin_hash, user_id, contracts, ...employee }) => {
   const pinSet = pin_hash !== null;
   const ready =
     pinSet && (employee.email_verified_at !== null || user_id !== null);
 
+  // Ringkasan kontrak diambil dari kontrak yang sedang relevan.
+  const list = serializeContracts(contracts ?? []);
+  const current = currentContract(list);
+
   return {
     ...employee,
+    contract_count: list.length,
+    contract_start: current?.start_date ?? null,
+    contract_end: current?.end_date ?? null,
+    contract_status: current?.status ?? "NONE",
+    contract_days_left: current?.days_left ?? null,
     pin_set: pinSet,
     linked_to_user: user_id !== null,
     status: !employee.is_active ? "INACTIVE" : ready ? "READY" : "PENDING",
@@ -71,7 +97,7 @@ const deliverLink = async (employee, token) => {
   try {
     await sendMail({
       to: employee.email,
-      subject: "Atur PIN absen WAV Camera",
+      subject: "Atur PIN absen Lexea Camera",
       text: [
         `Halo ${employee.name},`,
         "",
@@ -93,6 +119,12 @@ const deliverLink = async (employee, token) => {
 
 const createEmployee = async (request) => {
   const req = validate(createEmployeeValidation, request);
+
+  if (req.contract_end && !req.contract_start) {
+    throw new ResponseError(400, "CONTRACT_START_REQUIRED");
+  }
+  assertContractPeriod(req.contract_start, req.contract_end);
+
   const { token, fields } = issueToken();
 
   let employee;
@@ -107,6 +139,15 @@ const createEmployee = async (request) => {
         account_holder: req.account_holder,
         display_id: req.display_id,
         ...fields,
+        // Kontrak 1 dibuat bersamaan kalau tanggal awal diisi.
+        ...(req.contract_start && {
+          contracts: {
+            create: {
+              start_date: toDate(req.contract_start),
+              end_date: req.contract_end ? toDate(req.contract_end) : null,
+            },
+          },
+        }),
       },
       select: SELECT,
     });
@@ -312,6 +353,7 @@ const deleteEmployee = async (request) => {
     const { count } = await tx.attendance.deleteMany({
       where: { employee_id: req.id },
     });
+    // Kontrak ikut terhapus (onDelete: Cascade).
     await tx.employee.delete({ where: { id: req.id } });
 
     return { message: "EMPLOYEE_DELETED", deleted_attendances: count };
