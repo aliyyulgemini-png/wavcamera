@@ -28,7 +28,7 @@ import { useGetCameras } from "../../../../../features/cameras/hooks.js";
 import { normalizeApiError } from "../../../../../../lib/api/errors.js";
 import notify from "../../../../../../lib/notify.js";
 import PrimaryButton from "../../../../../../components/primary-button.jsx";
-import CancelButton from "../../../../../../components/cancel-button";
+import CancelButton from "../../../../../../components/cancel-button.jsx";
 
 /* -------------------------------------------------------------------------- */
 /*  Design rules (SAMAKAN DENGAN DETAIL ORDER / INVOICE)                      */
