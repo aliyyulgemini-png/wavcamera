@@ -150,6 +150,7 @@ export function terbilangRupiah(value) {
   const words = `${amount < 0 ? "minus " : ""}${spellNumber(Math.abs(amount))} rupiah`;
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
 /* Ambil nilai pertama yang terisi dari beberapa kemungkinan nama field. */
 function pickStoreValue(store, keys) {
   for (const key of keys) {
@@ -158,9 +159,7 @@ function pickStoreValue(store, keys) {
   }
   return "";
 }
-/**
- * @param {{ slip: object, store?: object, ownerName?: string }} params
- */
+
 /* Terima "wav.camera", "@wav.camera", atau URL instagram.com/wav.camera -> "@wav.camera" */
 function formatInstagram(value) {
   const handle = String(value ?? "")
@@ -170,6 +169,10 @@ function formatInstagram(value) {
     .replace(/^@/, "");
   return handle ? `@${handle}` : "";
 }
+
+/**
+ * @param {{ slip: object, store?: object, ownerName?: string }} params
+ */
 export async function downloadPayrollPdf({ slip, store: rawStore, ownerName }) {
   const store = rawStore?.data ?? rawStore;
 
@@ -330,6 +333,13 @@ export async function downloadPayrollPdf({ slip, store: rawStore, ownerName }) {
   const statusColor = isPaid ? C.blue : C.violet;
   const statusTint = isPaid ? C.blueTint : C.violetTint;
 
+  /* ID karyawan: dari display_id (cek beberapa kemungkinan letak field). */
+  const employeeId = [
+    slip.employee_display_id,
+    slip.employee?.display_id,
+    slip.display_id,
+  ].find(hasValue);
+
   /* ---------- Halaman 1: bar gradient + header ---------- */
   gradientRect(0, 0, pageWidth, 2.5);
 
@@ -439,6 +449,7 @@ export async function downloadPayrollPdf({ slip, store: rawStore, ownerName }) {
     ? wrap(slip.job_title, 7.5, false, leftW - 12)
     : [];
   const accountLines = [
+    hasValue(employeeId) && `ID Karyawan: ${employeeId}`,
     hasValue(slip.bank_name) && `Bank: ${slip.bank_name}`,
     hasValue(slip.account_number) && `No. rekening: ${slip.account_number}`,
     hasValue(slip.account_holder) && `Atas nama: ${slip.account_holder}`,
