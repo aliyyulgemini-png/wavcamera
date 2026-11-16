@@ -33,6 +33,9 @@ import CancelButton from "./../../../../../../components/cancel-button";
 /*            second2 (merah) = gagal / error / rugi                          */
 /*            second3 (biru)  = berhasil                                      */
 /*            second4 (ungu)  = fokus / aksen, bg-grad = aksen utama          */
+/*                                                                            */
+/*  Galeri: satu array `gallery`. Item pertama = gambar utama. Urutan array   */
+/*  = urutan tampil. Drag-and-drop menukar posisi dua item di array.          */
 /* -------------------------------------------------------------------------- */
 
 const MAX_IMAGES = 12;
@@ -40,7 +43,7 @@ const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 // Admin hanya mengisi 4 karakter di belakang prefix. Dikirim ke backend sebagai "WAV-XXXX".
-const SKU_PREFIX = "WAV-";
+const SKU_PREFIX = "LX-";
 const SKU_LENGTH = 4;
 
 // Urutan field untuk fokus otomatis ke error pertama.
@@ -107,6 +110,11 @@ function formatMoney(value) {
   const sign = number < 0 ? "-" : "";
 
   return `${sign}Rp ${formatThousands(Math.abs(Math.round(number)))}`;
+}
+
+/* True kalau yang diseret adalah file dari komputer (bukan tile galeri). */
+function isFileDrag(event) {
+  return Array.from(event.dataTransfer?.types ?? []).includes("Files");
 }
 
 /* ------------------------------ Small pieces ------------------------------ */
@@ -272,7 +280,14 @@ function ImagePreview({ file, alt }) {
 
   if (!src) return null;
 
-  return <img src={src} alt={alt} className="h-full w-full object-cover" />;
+  return (
+    <img
+      src={src}
+      alt={alt}
+      draggable={false}
+      className="h-full w-full object-cover"
+    />
+  );
 }
 
 /* --------------------------------- Gallery -------------------------------- */
@@ -282,16 +297,30 @@ function GalleryTile({
   label,
   isPrimary,
   disabled,
+  isDragging,
+  isOver,
   onPrimary,
   onRemove,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
 }) {
   return (
     <div
-      className={`relative aspect-square overflow-hidden rounded-xl border bg-second/5 ${
+      draggable={!disabled}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+      className={`relative aspect-square select-none overflow-hidden rounded-xl border bg-second/5 ${
+        disabled ? "" : "cursor-grab active:cursor-grabbing"
+      } ${
         isPrimary ? "col-span-2 row-span-2 border-second4" : "border-second/30"
-      }`}
+      } ${isDragging ? "opacity-50" : ""} ${isOver ? "ring-2 ring-second4" : ""}`}
     >
-      <div className="absolute inset-0">{preview}</div>
+      {/* pointer-events-none: supaya yang terseret adalah tile, bukan <img> */}
+      <div className="pointer-events-none absolute inset-0">{preview}</div>
 
       {isPrimary ? (
         <span className="absolute left-2 top-2">
@@ -494,12 +523,13 @@ export default function EditCameraPage() {
   const pendingCaret = useRef(null);
   const pendingSkuCaret = useRef(null);
 
-  const [keptImages, setKeptImages] = useState([]);
-  const [newImages, setNewImages] = useState([]);
-  const [primarySelection, setPrimarySelection] = useState(null);
+  // [{ key, kind: "existing" | "new", image?, file? }] — item pertama = utama.
+  const [gallery, setGallery] = useState([]);
   const [galleryDirty, setGalleryDirty] = useState(false);
   const [marketplaceUrls, setMarketplaceUrls] = useState({});
-  const [dragging, setDragging] = useState(false);
+  const [dragging, setDragging] = useState(false); // drop file dari komputer
+  const [dragKey, setDragKey] = useState(null); // tile yang sedang digeser
+  const [overKey, setOverKey] = useState(null); // tile tujuan
 
   const isSaving = updateCamera.isPending || updateCameraImages.isPending;
 
@@ -533,17 +563,19 @@ export default function EditCameraPage() {
 
     setErrors({});
 
-    const images = camera.images ?? [];
-
-    setKeptImages(images);
-    setNewImages([]);
-    setGalleryDirty(false);
-
-    const primaryImage = images.find((image) => image.is_primary) ?? images[0];
-
-    setPrimarySelection(
-      primaryImage ? { type: "existing", id: primaryImage.id } : null,
+    // Gambar utama dipindah ke depan, sisanya tetap urutan dari server.
+    const images = [...(camera.images ?? [])].sort(
+      (a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)),
     );
+
+    setGallery(
+      images.map((image) => ({
+        key: `existing-${image.id}`,
+        kind: "existing",
+        image,
+      })),
+    );
+    setGalleryDirty(false);
 
     setMarketplaceUrls(
       Object.fromEntries(
@@ -710,10 +742,7 @@ export default function EditCameraPage() {
   function addFiles(selectedFiles) {
     if (selectedFiles.length === 0) return;
 
-    if (
-      keptImages.length + newImages.length + selectedFiles.length >
-      MAX_IMAGES
-    ) {
+    if (gallery.length + selectedFiles.length > MAX_IMAGES) {
       notify.error(`Maksimal ${MAX_IMAGES} gambar secara keseluruhan.`);
       return;
     }
@@ -728,29 +757,16 @@ export default function EditCameraPage() {
       return;
     }
 
+    // Gambar baru masuk di akhir, sesuai urutan dipilih.
     const additions = selectedFiles.map((file) => ({
-      key: crypto.randomUUID(),
+      key: `new-${crypto.randomUUID()}`,
+      kind: "new",
       file,
     }));
 
-    setNewImages((previous) => [...previous, ...additions]);
-
-    if (
-      !primarySelection &&
-      keptImages.length === 0 &&
-      newImages.length === 0 &&
-      additions.length > 0
-    ) {
-      setPrimarySelection({
-        type: "new",
-        key: additions[0].key,
-      });
-    }
-
-    if (additions.length > 0) {
-      setGalleryDirty(true);
-      clearError("images");
-    }
+    setGallery((previous) => [...previous, ...additions]);
+    setGalleryDirty(true);
+    clearError("images");
   }
 
   function handleImageChange(event) {
@@ -763,71 +779,64 @@ export default function EditCameraPage() {
   }
 
   function handleDrop(event) {
+    // Abaikan drag internal (geser urutan), hanya proses drop file.
+    if (!isFileDrag(event)) return;
+
     event.preventDefault();
     setDragging(false);
 
-    if (isSaving || keptImages.length + newImages.length >= MAX_IMAGES) return;
+    if (isSaving || gallery.length >= MAX_IMAGES) return;
 
     addFiles(Array.from(event.dataTransfer.files ?? []));
   }
 
-  function removeExistingImage(imageId) {
-    const remaining = keptImages.filter((image) => image.id !== imageId);
-
-    setKeptImages(remaining);
-    setGalleryDirty(true);
-
-    if (
-      primarySelection?.type === "existing" &&
-      primarySelection.id === imageId
-    ) {
-      if (remaining.length > 0) {
-        setPrimarySelection({
-          type: "existing",
-          id: remaining[0].id,
-        });
-      } else if (newImages.length > 0) {
-        setPrimarySelection({
-          type: "new",
-          key: newImages[0].key,
-        });
-      } else {
-        setPrimarySelection(null);
-      }
-    }
-  }
-
-  function removeNewImage(key) {
-    const remaining = newImages.filter((image) => image.key !== key);
-
-    setNewImages(remaining);
-    setGalleryDirty(true);
-
-    if (primarySelection?.type === "new" && primarySelection.key === key) {
-      if (keptImages.length > 0) {
-        setPrimarySelection({
-          type: "existing",
-          id: keptImages[0].id,
-        });
-      } else if (remaining.length > 0) {
-        setPrimarySelection({
-          type: "new",
-          key: remaining[0].key,
-        });
-      } else {
-        setPrimarySelection(null);
-      }
-    }
-  }
-
-  function setExistingPrimary(imageId) {
-    setPrimarySelection({ type: "existing", id: imageId });
+  function removeImage(key) {
+    setGallery((previous) => previous.filter((item) => item.key !== key));
     setGalleryDirty(true);
   }
 
-  function setNewPrimary(key) {
-    setPrimarySelection({ type: "new", key });
+  // Pindahkan item `fromKey` ke posisi item `toKey` (dipakai "Jadikan utama").
+  function moveImage(fromKey, toKey) {
+    if (!fromKey || !toKey || fromKey === toKey) return;
+
+    setGallery((previous) => {
+      const from = previous.findIndex((item) => item.key === fromKey);
+      const to = previous.findIndex((item) => item.key === toKey);
+
+      if (from < 0 || to < 0) return previous;
+
+      const next = [...previous];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+
+      return next;
+    });
+
     setGalleryDirty(true);
+  }
+
+  // Tukar posisi dua item (dipakai drag-and-drop).
+  function swapImages(aKey, bKey) {
+    if (!aKey || !bKey || aKey === bKey) return;
+
+    setGallery((previous) => {
+      const a = previous.findIndex((item) => item.key === aKey);
+      const b = previous.findIndex((item) => item.key === bKey);
+
+      if (a < 0 || b < 0) return previous;
+
+      const next = [...previous];
+      [next[a], next[b]] = [next[b], next[a]];
+
+      return next;
+    });
+
+    setGalleryDirty(true);
+  }
+
+  function endDrag() {
+    setDragKey(null);
+    setOverKey(null);
   }
 
   function updateMarketplaceUrl(marketplaceId, value) {
@@ -877,7 +886,7 @@ export default function EditCameraPage() {
         "Shutter count wajib diisi. Isi 0 jika produk baru.";
     }
 
-    if (galleryDirty && keptImages.length + newImages.length === 0) {
+    if (galleryDirty && gallery.length === 0) {
       found.images = "Produk harus memiliki minimal satu gambar.";
     }
 
@@ -925,9 +934,7 @@ export default function EditCameraPage() {
     const color = form.color.trim();
     const shutterCount = form.shutter_count.trim();
 
-    const imageCount = keptImages.length + newImages.length;
-
-    if (imageCount > MAX_IMAGES) {
+    if (gallery.length > MAX_IMAGES) {
       notify.error(`Maksimal ${MAX_IMAGES} gambar secara keseluruhan.`);
       return;
     }
@@ -1043,26 +1050,25 @@ export default function EditCameraPage() {
       }
 
       if (galleryDirty) {
+        const keptItems = gallery.filter((item) => item.kind === "existing");
+        const newItems = gallery.filter((item) => item.kind === "new");
+
+        // Existing -> id gambar, baru -> "new:<index di daftar file yang diupload>"
+        const tokenOf = (item) =>
+          item.kind === "existing"
+            ? item.image.id
+            : `new:${newItems.indexOf(item)}`;
+
         const formData = new FormData();
 
         formData.append(
           "keep_image_ids",
-          JSON.stringify(keptImages.map((image) => image.id)),
+          JSON.stringify(keptItems.map((item) => item.image.id)),
         );
+        formData.append("primary", tokenOf(gallery[0])); // item pertama = utama
+        formData.append("image_order", JSON.stringify(gallery.map(tokenOf)));
 
-        if (primarySelection?.type === "existing") {
-          formData.append("primary", primarySelection.id);
-        } else if (primarySelection?.type === "new") {
-          const newIndex = newImages.findIndex(
-            (image) => image.key === primarySelection.key,
-          );
-
-          if (newIndex >= 0) {
-            formData.append("primary", `new:${newIndex}`);
-          }
-        }
-
-        newImages.forEach(({ file }) => {
+        newItems.forEach(({ file }) => {
           formData.append("images", file);
         });
 
@@ -1143,29 +1149,10 @@ export default function EditCameraPage() {
 
   /* ------------------------------ Derived UI ------------------------------ */
 
-  const totalImages = keptImages.length + newImages.length;
+  const totalImages = gallery.length;
 
-  // Gambar utama selalu tampil pertama di galeri.
-  const galleryItems = [
-    ...keptImages.map((image) => ({
-      key: `existing-${image.id}`,
-      kind: "existing",
-      image,
-      isPrimary:
-        primarySelection?.type === "existing" &&
-        primarySelection.id === image.id,
-    })),
-    ...newImages.map(({ key, file }) => ({
-      key: `new-${key}`,
-      kind: "new",
-      imageKey: key,
-      file,
-      isPrimary:
-        primarySelection?.type === "new" && primarySelection.key === key,
-    })),
-  ].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
-
-  const primaryItem = galleryItems.find((item) => item.isPrimary);
+  // Item pertama = gambar utama. Urutan array = urutan tampil.
+  const primaryItem = gallery[0];
 
   const summaryPreview = primaryItem ? (
     primaryItem.kind === "existing" ? (
@@ -1173,6 +1160,7 @@ export default function EditCameraPage() {
         <img
           src={primaryItem.image.image_url}
           alt="Gambar utama produk"
+          draggable={false}
           className="h-full w-full object-cover"
         />
       ) : null
@@ -1577,7 +1565,7 @@ export default function EditCameraPage() {
           <FormSection
             sectionRef={galleryRef}
             title="Galeri gambar"
-            description="Gambar utama tampil pertama di katalog. Pilih gambar utama, hapus gambar lama, atau tambahkan gambar baru."
+            description="Seret gambar untuk menukar posisinya. Gambar paling kiri atas adalah gambar utama dan tampil pertama di katalog."
             aside={
               <Tag tone="soft">
                 {totalImages}/{MAX_IMAGES} gambar
@@ -1586,6 +1574,7 @@ export default function EditCameraPage() {
           >
             <div
               onDragOver={(event) => {
+                if (!isFileDrag(event)) return;
                 event.preventDefault();
                 setDragging(true);
               }}
@@ -1602,39 +1591,54 @@ export default function EditCameraPage() {
                 />
               ) : (
                 <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                  {galleryItems.map((item) =>
-                    item.kind === "existing" ? (
-                      <GalleryTile
-                        key={item.key}
-                        label="gambar produk"
-                        isPrimary={item.isPrimary}
-                        disabled={isSaving}
-                        onPrimary={() => setExistingPrimary(item.image.id)}
-                        onRemove={() => removeExistingImage(item.image.id)}
-                        preview={
+                  {gallery.map((item, index) => (
+                    <GalleryTile
+                      key={item.key}
+                      label={
+                        item.kind === "existing"
+                          ? "gambar produk"
+                          : item.file.name
+                      }
+                      isPrimary={index === 0}
+                      disabled={isSaving}
+                      isDragging={dragKey === item.key}
+                      isOver={overKey === item.key && dragKey !== item.key}
+                      onPrimary={() => moveImage(item.key, gallery[0].key)}
+                      onRemove={() => removeImage(item.key)}
+                      onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", item.key); // wajib untuk Firefox
+                        setDragKey(item.key);
+                      }}
+                      onDragOver={(event) => {
+                        if (!dragKey) return;
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = "move";
+                        setOverKey(item.key);
+                      }}
+                      onDrop={(event) => {
+                        if (!dragKey) return;
+                        event.preventDefault();
+                        swapImages(dragKey, item.key);
+                        endDrag();
+                      }}
+                      onDragEnd={endDrag}
+                      preview={
+                        item.kind === "existing" ? (
                           item.image.image_url ? (
                             <img
                               src={item.image.image_url}
                               alt="Gambar produk"
+                              draggable={false}
                               className="h-full w-full object-cover"
                             />
                           ) : null
-                        }
-                      />
-                    ) : (
-                      <GalleryTile
-                        key={item.key}
-                        label={item.file.name}
-                        isPrimary={item.isPrimary}
-                        disabled={isSaving}
-                        onPrimary={() => setNewPrimary(item.imageKey)}
-                        onRemove={() => removeNewImage(item.imageKey)}
-                        preview={
+                        ) : (
                           <ImagePreview file={item.file} alt={item.file.name} />
-                        }
-                      />
-                    ),
-                  )}
+                        )
+                      }
+                    />
+                  ))}
 
                   {totalImages < MAX_IMAGES && (
                     <AddImageTile
