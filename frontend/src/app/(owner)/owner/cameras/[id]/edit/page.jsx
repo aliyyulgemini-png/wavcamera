@@ -56,7 +56,7 @@ const CROP_MIN_ROTATION = -180;
 const CROP_MAX_ROTATION = 180;
 
 // Admin hanya mengisi 4 karakter di belakang prefix. Dikirim ke backend sebagai "WAV-XXXX".
-const SKU_PREFIX = "LX-";
+const SKU_PREFIX = "WAV-";
 const SKU_LENGTH = 4;
 
 // Urutan field untuk fokus otomatis ke error pertama.
