@@ -30,6 +30,11 @@ generator client {
   provider = "prisma-client-js"
 }
 
+enum EntryMethod {
+  CASH
+  NON_CASH
+}
+
 datasource db {
   provider = "postgresql"
 }
@@ -37,6 +42,11 @@ datasource db {
 enum Condition {
   NEW
   SECOND
+}
+
+enum RemitType {
+  CASH
+  TRANSFER
 }
 
 enum Role {
@@ -271,13 +281,14 @@ model Termsandcondition {
 // Karyawan biasa = Employee dengan user_id null (tanpa akun login).
 // -----------------------------------------------------------------------------
 model User {
-  id          String    @id @default(uuid())
-  supabase_id String    @unique
-  name        String
-  email       String    @unique
-  role        Role      @default(ADMIN)
-  is_active   Boolean   @default(true)
-  employee    Employee?
+  id           String        @id @default(uuid())
+  supabase_id  String        @unique
+  name         String
+  email        String        @unique
+  role         Role          @default(ADMIN)
+  is_active    Boolean       @default(true)
+  employee     Employee?
+  dailyReports DailyReport[]
 }
 
 model Employee {
@@ -409,8 +420,8 @@ model QualityControl {
   type            QcType
   status          QcStatus
   product_name    String
-  sku             String?
   serial_number   String?
+  sku             String?
   sender_name     String?
   tracking_number String?
   pic             String?
@@ -464,4 +475,61 @@ model QualityControlMedia {
   created_at   DateTime       @default(now())
 
   @@index([qc_id])
+}
+
+// Tambahkan ke model User:
+//   daily_reports DailyReport[]
+model DailyReport {
+  id                 String             @id @default(uuid())
+  date               DateTime           @unique @db.Date
+  pic                String
+  pic_employee_id    String?
+  pic_display_id     String?
+  opening_cash       Int
+  opening_noncash    Int
+  remit_cash         Int?
+  remit_transfer     Int?
+  remitted           Boolean            @default(false)
+  remitted_at        DateTime?
+  proof_path         String?            @unique
+  proof_content_type String?
+  proof_size         Int?
+  proof_uploaded_at  DateTime?
+  created_at         DateTime           @default(now())
+  updated_at         DateTime           @updatedAt
+  entries            DailyReportEntry[]
+  logs               DailyReportLog[]
+  user               User?              @relation(fields: [userId], references: [id])
+  userId             String?
+}
+
+model DailyReportEntry {
+  id         String      @id @default(uuid())
+  seq        Int         @default(autoincrement())
+  report_id  String
+  report     DailyReport @relation(fields: [report_id], references: [id], onDelete: Cascade)
+  method     EntryMethod
+  name       String
+  note       String?
+  income     Int         @default(0)
+  expense    Int         @default(0)
+  created_at DateTime    @default(now())
+  updated_at DateTime    @updatedAt
+
+  @@index([report_id, seq])
+}
+
+model DailyReportLog {
+  id         String      @id @default(uuid())
+  seq        Int         @default(autoincrement())
+  report_id  String
+  report     DailyReport @relation(fields: [report_id], references: [id], onDelete: Cascade)
+  user_id    String
+  user_name  String
+  user_role  String
+  action     String
+  detail     Json?
+  created_at DateTime    @default(now())
+
+  @@index([report_id, seq])
 }
