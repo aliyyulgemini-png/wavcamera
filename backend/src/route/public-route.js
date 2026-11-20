@@ -8,7 +8,7 @@ import publicController from "../controller/public/public-controller.js";
 import attendanceController from "../controller/public/attendance-controller.js";
 import publicEmployeeController from "../controller/public/employee-controller.js";
 import authController from "../controller/public/auth-controller.js";
-import attendanceDeviceController from "../controller/owner/attendance-device-controller.js";
+import attendanceDeviceController from "../controller/public/attendance-device-controller.js";
 
 const publicRouter = express.Router();
 
@@ -74,20 +74,9 @@ publicRouter.post(
   publicLimiter,
   attendanceController.getHistory,
 );
-publicRouter.get(
-  "/owner/attendance-devices",
-  attendanceDeviceController.getAll,
-);
 publicRouter.post(
-  "/owner/attendance-devices",
-  attendanceDeviceController.create,
-);
-publicRouter.put(
-  "/owner/attendance-devices/:id",
-  attendanceDeviceController.update,
-);
-publicRouter.delete(
-  "/owner/attendance-devices/:id",
-  attendanceDeviceController.remove,
+  "/public/attendance-device/heartbeat",
+  publicLimiter,
+  attendanceDeviceController.heartbeat,
 );
 export default publicRouter;

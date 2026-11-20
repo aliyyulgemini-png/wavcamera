@@ -167,5 +167,4 @@ ownerRouter.delete(
   "/owner/attendance-devices/:id",
   attendanceDeviceController.remove,
 );
-
 export default ownerRouter;
