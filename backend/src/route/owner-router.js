@@ -25,8 +25,6 @@ import payrollController from "../controller/owner/payroll-controller.js";
 import contractController from "../controller/owner/contract-controller.js";
 import cameraBulkDeleteController from "../controller/owner/camera-bulk-delete-controller.js";
 import attendanceDeviceController from "../controller/owner/attendance-device-controller.js";
-import scheduleItemController from "../controller/owner/schedule-item-controller.js";
-import scheduleController from "../controller/owner/schedule-controller.js";
 
 const ownerRouter = express.Router();
 
