@@ -25,6 +25,8 @@ import payrollController from "../controller/owner/payroll-controller.js";
 import contractController from "../controller/owner/contract-controller.js";
 import cameraBulkDeleteController from "../controller/owner/camera-bulk-delete-controller.js";
 import attendanceDeviceController from "../controller/owner/attendance-device-controller.js";
+import scheduleItemController from "../controller/owner/schedule-item-controller.js";
+import scheduleController from "../controller/owner/schedule-controller.js";
 
 const ownerRouter = express.Router();
 
@@ -90,6 +92,7 @@ ownerRouter.patch(
   orderController.updatePaymentStatus,
 );
 ownerRouter.post("/owner/employees", employeeController.create);
+ownerRouter.get("/owner/employees", employeeController.getAll);
 ownerRouter.get("/owner/employees/:id", employeeController.get);
 ownerRouter.put("/owner/employees/:id", employeeController.update);
 ownerRouter.post(
@@ -166,5 +169,10 @@ ownerRouter.put(
 ownerRouter.delete(
   "/owner/attendance-devices/:id",
   attendanceDeviceController.remove,
+);
+
+ownerRouter.put(
+  "/owner/attendances/:id/check-in",
+  attendanceController.fixCheckin,
 );
 export default ownerRouter;
