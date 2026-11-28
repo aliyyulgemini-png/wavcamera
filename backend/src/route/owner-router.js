@@ -25,6 +25,10 @@ import payrollController from "../controller/owner/payroll-controller.js";
 import contractController from "../controller/owner/contract-controller.js";
 import cameraBulkDeleteController from "../controller/owner/camera-bulk-delete-controller.js";
 import attendanceDeviceController from "../controller/owner/attendance-device-controller.js";
+import scheduleItemController from "../controller/owner/schedule-item-controller.js";
+import scheduleController from "../controller/owner/schedule-controller.js";
+import scheduleRequestFormController from "../controller/owner/schedule-request-form-controller.js";
+import specialDateController from "../controller/owner/special-date-controller.js";
 
 const ownerRouter = express.Router();
 
@@ -168,6 +172,77 @@ ownerRouter.delete(
   "/owner/attendance-devices/:id",
   attendanceDeviceController.remove,
 );
+
+// ---------- Item jadwal (P, S, AL, OFF, ...) ----------
+ownerRouter.get("/owner/schedule-items", scheduleItemController.getAll);
+ownerRouter.get("/owner/schedule-items/:id", scheduleItemController.get);
+ownerRouter.post("/owner/schedule-items", scheduleItemController.create);
+ownerRouter.put("/owner/schedule-items/:id", scheduleItemController.update);
+ownerRouter.delete("/owner/schedule-items/:id", scheduleItemController.remove);
+
+// ---------- Jadwal bulanan ----------
+ownerRouter.get("/owner/schedules", scheduleController.getAll);
+ownerRouter.get("/owner/schedules/:id", scheduleController.get);
+ownerRouter.post("/owner/schedules", scheduleController.create);
+ownerRouter.put("/owner/schedules/:id", scheduleController.update);
+ownerRouter.delete("/owner/schedules/:id", scheduleController.remove);
+
+// Isi sel jadwal
+ownerRouter.put(
+  "/owner/schedules/:id/entries",
+  scheduleController.upsertEntries,
+);
+
+// Karyawan di dalam jadwal
+ownerRouter.post(
+  "/owner/schedules/:id/employees",
+  scheduleController.addEmployees,
+);
+ownerRouter.put(
+  "/owner/schedules/:id/employees/order",
+  scheduleController.reorderEmployees,
+);
+ownerRouter.delete(
+  "/owner/schedules/:id/employees/:employeeId",
+  scheduleController.removeEmployee,
+);
+
+// ---------- Form request jadwal ----------
+ownerRouter.get(
+  "/owner/schedule-request-forms",
+  scheduleRequestFormController.getAll,
+);
+ownerRouter.get(
+  "/owner/schedule-request-forms/:id",
+  scheduleRequestFormController.get,
+);
+ownerRouter.post(
+  "/owner/schedule-request-forms",
+  scheduleRequestFormController.create,
+);
+ownerRouter.put(
+  "/owner/schedule-request-forms/:id",
+  scheduleRequestFormController.update,
+);
+ownerRouter.delete(
+  "/owner/schedule-request-forms/:id",
+  scheduleRequestFormController.remove,
+);
+ownerRouter.get(
+  "/owner/schedule-request-forms/:id/requests",
+  scheduleRequestFormController.getRequests,
+);
+ownerRouter.put(
+  "/owner/schedule-requests/review",
+  scheduleRequestFormController.review,
+);
+
+// ---------- Tanggal spesial (hari besar, tanggal kembar, dll) ----------
+ownerRouter.get("/owner/special-dates", specialDateController.getAll);
+ownerRouter.get("/owner/special-dates/:id", specialDateController.get);
+ownerRouter.post("/owner/special-dates", specialDateController.create);
+ownerRouter.put("/owner/special-dates/:id", specialDateController.update);
+ownerRouter.delete("/owner/special-dates/:id", specialDateController.remove);
 
 ownerRouter.put(
   "/owner/attendances/:id/check-in",
