@@ -25,6 +25,7 @@ import {
   formatMonth,
   formatTimeRange,
 } from "./schedule-shared.jsx";
+import { useGetStore } from "../../app/features/store/hooks.js";
 
 /* Jadwal PUBLISHED dalam mode lihat saja (admin). */
 export default function ScheduleReadonlyView({
@@ -33,7 +34,7 @@ export default function ScheduleReadonlyView({
 }) {
   const query = useGetAdminSchedule(id);
   const data = query.data;
-
+  const { data: store } = useGetStore();
   const itemById = useMemo(
     () =>
       Object.fromEntries((data?.items ?? []).map((item) => [item.id, item])),
@@ -133,6 +134,8 @@ export default function ScheduleReadonlyView({
             </button>
             <ExportScheduleButton
               schedule={data}
+              store={store}
+              logoUrl={store?.logo_url}
               getCells={buildCells}
               disabled={rows.length === 0}
             />
