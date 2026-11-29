@@ -56,6 +56,7 @@ import {
 } from "../../../../../components/owner/schedule-shared.jsx";
 import notify from "../../../../../lib/notify.js";
 import ExportScheduleButton from "../../../../../components/owner/export-schedule-button.jsx";
+import { useGetPublicStore } from "../../../../features/public/hooks.js";
 
 const ERASE = "__erase__";
 const FLUSH_DELAY = 500;
@@ -566,6 +567,7 @@ function EmployeesSection({ scheduleId, rows, onRemoved }) {
 export default function ScheduleEditorPage() {
   const { id } = useParams();
   const router = useRouter();
+  const { data: store } = useGetPublicStore();
 
   const query = useGetSchedule(id);
   const data = query.data;
@@ -945,6 +947,7 @@ export default function ScheduleEditorPage() {
             </Link>
             <ExportScheduleButton
               schedule={data}
+              logoUrl={store?.logo_url}
               getCells={() => cellsRef.current}
               beforeExport={() => flushRef.current()}
               disabled={rows.length === 0}
@@ -1156,6 +1159,11 @@ export default function ScheduleEditorPage() {
                         <span className="block max-w-48 truncate">
                           {row.employee.name}
                         </span>
+                        {row.employee.display_id && (
+                          <span className="block max-w-48 truncate font-mono text-[10px] font-normal text-second/60">
+                            {row.employee.display_id}
+                          </span>
+                        )}
                       </th>
 
                       {dates.map((day) => {

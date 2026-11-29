@@ -8,11 +8,22 @@
 export const EMPLOYEE_SELECT = {
   id: true,
   name: true,
+  display_id: true,
   // employee_code: true,
 };
 
 // Nama bulan untuk judul otomatis ("SCHEDULE DESEMBER 2026")
 export const MONTH_NAMES = [
-  "JANUARI", "FEBRUARI", "MARET", "APRIL", "MEI", "JUNI",
-  "JULI", "AGUSTUS", "SEPTEMBER", "OKTOBER", "NOVEMBER", "DESEMBER",
+  "JANUARI",
+  "FEBRUARI",
+  "MARET",
+  "APRIL",
+  "MEI",
+  "JUNI",
+  "JULI",
+  "AGUSTUS",
+  "SEPTEMBER",
+  "OKTOBER",
+  "NOVEMBER",
+  "DESEMBER",
 ];

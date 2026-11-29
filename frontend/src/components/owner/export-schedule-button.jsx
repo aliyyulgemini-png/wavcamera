@@ -395,13 +395,10 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store = {}) {
     return [
       { content: String(index + 1), styles: zebra },
       {
-        content: row.employee?.name ?? "-",
-        styles: {
-          ...zebra,
-          halign: "left",
-          fontStyle: "bold",
-          overflow: "ellipsize",
-        },
+        content: [row.employee?.name ?? "-", row.employee?.display_id]
+          .filter(Boolean)
+          .join("\n"),
+        styles: { halign: "left", fontStyle: "bold", overflow: "ellipsize" },
       },
       ...dayCells,
       ...summaryColumns.map((code) => ({
