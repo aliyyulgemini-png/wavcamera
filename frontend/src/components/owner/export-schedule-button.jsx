@@ -34,12 +34,12 @@ const COLORS = {
   sundayTint: "#FDECEC",
 };
 
-const MARGIN = 8; // mm
+const MARGIN = 14; // mm, sama dengan invoice
 const NO_WIDTH = 7;
 const NAME_WIDTH = 34;
 const SUMMARY_WIDTH = 8;
 const LOGO_BOX = 16; // mm, kotak logo di header (sama dengan invoice)
-const BAND_HEIGHT = 34;
+const MIN_BAND_HEIGHT = 36; // sama dengan invoice
 const BOTTOM_SPACE = 17; // ruang untuk footer
 const LOGO_MAX_SIDE = 400; // px, ukuran maksimal logo sebelum dimasukkan ke PDF
 
@@ -124,7 +124,7 @@ async function loadPdfImage(src) {
 
 /* --------------------------------- Export --------------------------------- */
 
-async function exportSchedulePdf(schedule, cells, logoUrl = "", store = {}) {
+async function exportSchedulePdf(schedule, cells, logoUrl = "", store) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([
     import("jspdf"),
     import("jspdf-autotable"),
@@ -192,10 +192,11 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store = {}) {
   }
 
   const contentRight = pageWidth - MARGIN;
-  const storeName = String(store.store_name || "Jadwal Karyawan");
+  const info = store ?? {};
+  const storeName = String(info.store_name || "Jadwal Karyawan");
   const contacts = [
-    store.whatsapp_store && `WA ${store.whatsapp_store}`,
-    store.instagram_store,
+    info.whatsapp_store && `WA ${info.whatsapp_store}`,
+    info.instagram_store,
   ].filter(Boolean);
 
   /* ---------- Header band ungu tua ---------- */
@@ -204,8 +205,30 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store = {}) {
   const logoY = 9;
   const storeX = MARGIN + LOGO_BOX + 5;
 
-  fill(COLORS.dark, 0, 0, pageWidth, BAND_HEIGHT);
-  gradientRect(0, BAND_HEIGHT, pageWidth, 1.6);
+  // Tinggi band mengikuti nama dan alamat toko, seperti di invoice
+  function wrap(text, size, bold, maxWidth) {
+    doc.setFont("helvetica", bold ? "bold" : "normal");
+    doc.setFontSize(size);
+    return doc.splitTextToSize(String(text), maxWidth);
+  }
+
+  const nameLines = wrap(storeName.toUpperCase(), 12, true, 120);
+  const addressLines = info.store_address
+    ? wrap(info.store_address, 7, false, 120)
+    : [];
+
+  const nameY = 15;
+  const addressY = nameY + (nameLines.length - 1) * 5 + 4.4;
+  const contactY = addressLines.length
+    ? addressY + (addressLines.length - 1) * 3.3 + 3.4
+    : addressY;
+  const bandHeight = Math.max(
+    MIN_BAND_HEIGHT,
+    (contacts.length ? contactY : addressY) + 6,
+  );
+
+  fill(COLORS.dark, 0, 0, pageWidth, bandHeight);
+  gradientRect(0, bandHeight, pageWidth, 1.6);
 
   doc.setFillColor(COLORS.white);
   doc.roundedRect(MARGIN, logoY, LOGO_BOX, LOGO_BOX, 2.5, 2.5, "F");
@@ -234,21 +257,19 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store = {}) {
     });
   }
 
-  put(storeName.toUpperCase(), storeX, 15, {
+  put(nameLines.join("\n"), storeX, nameY, {
     size: 12,
     bold: true,
     color: COLORS.white,
-    maxWidth: 150,
   });
-  if (store.store_address) {
-    put(store.store_address, storeX, 19.4, {
+  if (addressLines.length > 0) {
+    put(addressLines.join("\n"), storeX, addressY, {
       size: 7,
       color: COLORS.onDark,
-      maxWidth: 150,
     });
   }
   if (contacts.length > 0) {
-    put(contacts.join("   |   "), storeX, store.store_address ? 22.8 : 19.4, {
+    put(contacts.join("   |   "), storeX, contactY, {
       size: 7,
       color: COLORS.onDark,
     });
@@ -256,13 +277,13 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store = {}) {
 
   const published = schedule.status === "PUBLISHED";
 
-  put("JADWAL", contentRight, 18, {
+  put("JADWAL", contentRight, 19, {
     size: 24,
     bold: true,
     color: COLORS.white,
     align: "right",
   });
-  put(formatMonth(schedule.month), contentRight, 23.5, {
+  put(formatMonth(schedule.month), contentRight, 25, {
     size: 8,
     color: COLORS.onDark,
     align: "right",
@@ -275,8 +296,8 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store = {}) {
     const w = doc.getTextWidth(label) + 8;
 
     doc.setFillColor(COLORS.white);
-    doc.roundedRect(contentRight - w, 26, w, 5.4, 2.7, 2.7, "F");
-    put(label, contentRight - w / 2, 29.8, {
+    doc.roundedRect(contentRight - w, 28, w, 5.4, 2.7, 2.7, "F");
+    put(label, contentRight - w / 2, 31.8, {
       size: 7,
       bold: true,
       color: published ? COLORS.green : COLORS.accent,
@@ -286,7 +307,7 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store = {}) {
 
   /* ---------- Judul (kiri) + detail (kanan) ---------- */
 
-  const infoY = BAND_HEIGHT + 1.6 + 5;
+  const infoY = bandHeight + 1.6 + 8;
   const panelX = contentRight - 90;
   const leftWidth = panelX - MARGIN - 8;
 
@@ -394,11 +415,11 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store = {}) {
 
     return [
       { content: String(index + 1), styles: zebra },
+      // Digambar manual di didDrawCell supaya ID tipis seperti SKU di invoice
       {
-        content: [row.employee?.name ?? "-", row.employee?.display_id]
-          .filter(Boolean)
-          .join("\n"),
-        styles: { halign: "left", fontStyle: "bold", overflow: "ellipsize" },
+        content: "",
+        employee: row.employee,
+        styles: { ...zebra, minCellHeight: 7.5 },
       },
       ...dayCells,
       ...summaryColumns.map((code) => ({
@@ -452,6 +473,40 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store = {}) {
       // Bar aksen di kiri header, sama seperti tabel invoice.
       if (section === "head" && column.index === 0 && row.index === 0) {
         fill(COLORS.accent, cell.x, cell.y, 1.4, cell.height);
+      }
+
+      const employee = cell.raw?.employee;
+      if (section === "body" && employee) {
+        const x = cell.x + 1.2;
+        const maxWidth = cell.width - 2.4;
+        const middle = cell.y + cell.height / 2;
+        const code = employee.display_id;
+
+        // Potong dengan "..." kalau tidak muat
+        const fit = (text, size, bold) => {
+          doc.setFont("helvetica", bold ? "bold" : "normal");
+          doc.setFontSize(size);
+          let value = String(text);
+          if (doc.getTextWidth(value) <= maxWidth) return value;
+          while (value && doc.getTextWidth(`${value}...`) > maxWidth) {
+            value = value.slice(0, -1);
+          }
+          return `${value.trimEnd()}...`;
+        };
+
+        put(
+          fit(employee.name ?? "-", 6.5, true),
+          x,
+          code ? middle - 0.5 : middle + 0.8,
+          { size: 6.5, bold: true },
+        );
+        if (code) {
+          put(fit(code, 5.5, false), x, middle + 2.2, {
+            size: 5.5,
+            color: COLORS.muted,
+          });
+        }
+        return;
       }
 
       const marks = cell.raw?.specialDates;
