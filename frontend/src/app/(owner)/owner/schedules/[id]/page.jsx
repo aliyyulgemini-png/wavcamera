@@ -56,6 +56,7 @@ import {
 } from "../../../../../components/owner/schedule-shared.jsx";
 import notify from "../../../../../lib/notify.js";
 import ExportScheduleButton from "../../../../../components/owner/export-schedule-button.jsx";
+import { useGetPublicStore } from "../../../../features/public/hooks.js";
 import { useGetStore } from "../../../../features/store/hooks.js";
 
 const ERASE = "__erase__";
@@ -947,6 +948,7 @@ export default function ScheduleEditorPage() {
             </Link>
             <ExportScheduleButton
               schedule={data}
+              store={store}
               logoUrl={store?.logo_url}
               getCells={() => cellsRef.current}
               beforeExport={() => flushRef.current()}
