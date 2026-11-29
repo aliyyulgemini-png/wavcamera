@@ -63,6 +63,23 @@ const SHORT_MONTHS = [
 const toColor = (hex, fallback) =>
   /^#[0-9A-Fa-f]{6}$/.test(hex ?? "") ? hex : fallback;
 
+/* Campur warna dengan putih; amount 0..1 = porsi warna asli. */
+function tintColor(hex, amount) {
+  const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return `#${channels
+    .map((v) => Math.round(255 - (255 - v) * amount))
+    .map((v) => v.toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+/* Teks hitam atau putih, tergantung terang gelapnya latar. */
+function contrastColor(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return r * 0.299 + g * 0.587 + b * 0.114 > 160 ? "#000000" : "#FFFFFF";
+}
+
+const specialColor = (special) => toColor(special?.color, "#E53935");
+
 function formatShortDate(value) {
   const [, month, day] = value.split("-").map(Number);
   return `${day} ${SHORT_MONTHS[month - 1]}`;
@@ -193,10 +210,14 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store) {
 
   const contentRight = pageWidth - MARGIN;
   const info = store ?? {};
-  const storeName = String(info.store_name || "Jadwal Karyawan");
+  // Sama dengan versi marun: terima dua kemungkinan nama field
+  const storeName = String(info.store_name || info.name || "Jadwal Karyawan");
+  const address = info.store_address || info.address;
+  const whatsapp = info.whatsapp_store || info.whatsapp;
+  const instagram = info.instagram_store || info.instagram;
   const contacts = [
-    info.whatsapp_store && `WA ${info.whatsapp_store}`,
-    info.instagram_store,
+    whatsapp && `WA ${whatsapp}`,
+    instagram,
   ].filter(Boolean);
 
   /* ---------- Header band ungu tua ---------- */
@@ -213,9 +234,7 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store) {
   }
 
   const nameLines = wrap(storeName.toUpperCase(), 12, true, 120);
-  const addressLines = info.store_address
-    ? wrap(info.store_address, 7, false, 120)
-    : [];
+  const addressLines = address ? wrap(address, 7, false, 120) : [];
 
   const nameY = 15;
   const addressY = nameY + (nameLines.length - 1) * 5 + 4.4;
@@ -362,9 +381,15 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store) {
     (width - NO_WIDTH - NAME_WIDTH - summaryColumns.length * SUMMARY_WIDTH) /
     Math.max(dates.length, 1);
 
-  const headStyle = (sunday) => ({
-    fillColor: sunday ? COLORS.sunday : COLORS.dark,
-  });
+  // Hari spesial mengalahkan warna Minggu di header
+  const headStyle = (day) => {
+    const special = day.special_dates?.[0];
+    if (!special) {
+      return { fillColor: day.is_sunday ? COLORS.sunday : COLORS.dark };
+    }
+    const color = specialColor(special);
+    return { fillColor: color, textColor: contrastColor(color) };
+  };
 
   const head = [
     [
@@ -372,17 +397,13 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store) {
       { content: "Nama", rowSpan: 2, styles: { halign: "left" } },
       ...dates.map((day) => ({
         content: WEEKDAYS[day.weekday],
-        styles: {
-          ...headStyle(day.is_sunday),
-          fontStyle: "normal",
-          fontSize: 5,
-        },
+        styles: { ...headStyle(day), fontStyle: "normal", fontSize: 5 },
       })),
       ...summaryColumns.map((code) => ({ content: code, rowSpan: 2 })),
     ],
     dates.map((day) => ({
       content: String(day.day),
-      styles: { ...headStyle(day.is_sunday), valign: "top", minCellHeight: 6 },
+      styles: { ...headStyle(day), valign: "top", minCellHeight: 6 },
       specialDates: day.special_dates ?? [],
     })),
   ];
@@ -395,10 +416,12 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store) {
       const item = itemById[cells[`${row.employee.id}|${day.date}`]];
 
       if (!item) {
-        return {
-          content: "",
-          styles: day.is_sunday ? { fillColor: COLORS.sundayTint } : zebra,
-        };
+        const special = day.special_dates?.[0];
+        let styles = day.is_sunday ? { fillColor: COLORS.sundayTint } : zebra;
+        if (special) {
+          styles = { fillColor: tintColor(specialColor(special), 0.18) };
+        }
+        return { content: "", styles };
       }
 
       if (item.code in counts) counts[item.code] += 1;
@@ -444,6 +467,9 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store) {
     columnStyles[2 + dates.length + index] = { cellWidth: SUMMARY_WIDTH };
   });
 
+  // Posisi kolom hari spesial di halaman yang sedang digambar
+  const frames = new Map();
+
   autoTable(doc, {
     startY: top,
     head,
@@ -468,8 +494,24 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store) {
       minCellHeight: 4,
     },
     columnStyles,
-    // Titik hari besar di header tanggal.
+    // Bar aksen, nama + ID karyawan, dan penanda hari spesial.
     didDrawCell: ({ section, column, row, cell }) => {
+      const day = dates[column.index - 2];
+      const special = day?.special_dates?.[0];
+
+      if (special) {
+        const frame = frames.get(column.index) ?? {
+          x: cell.x,
+          w: cell.width,
+          top: cell.y,
+          bottom: cell.y,
+          color: specialColor(special),
+        };
+        frame.top = Math.min(frame.top, cell.y);
+        frame.bottom = Math.max(frame.bottom, cell.y + cell.height);
+        frames.set(column.index, frame);
+      }
+
       // Bar aksen di kiri header, sama seperti tabel invoice.
       if (section === "head" && column.index === 0 && row.index === 0) {
         fill(COLORS.accent, cell.x, cell.y, 1.4, cell.height);
@@ -509,17 +551,29 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store) {
         return;
       }
 
+      // Lebih dari satu hari spesial di tanggal yang sama: garis warna tambahan
       const marks = cell.raw?.specialDates;
-      if (section !== "head" || !marks?.length) return;
+      if (section !== "head" || !marks || marks.length < 2) return;
 
-      const start = cell.x + cell.width / 2 - ((marks.length - 1) * 1.5) / 2;
-      doc.setDrawColor(COLORS.white);
-      doc.setLineWidth(0.2);
-
-      marks.forEach((special, index) => {
-        doc.setFillColor(toColor(special.color, "#E53935"));
-        doc.circle(start + index * 1.5, cell.y + cell.height - 1.3, 0.7, "FD");
+      const stripe = cell.width / marks.length;
+      marks.forEach((mark, index) => {
+        fill(
+          specialColor(mark),
+          cell.x + index * stripe,
+          cell.y + cell.height - 1.4,
+          stripe,
+          1.4,
+        );
       });
+    },
+    // Bingkai digambar setelah semua sel, supaya tidak tertimpa sel sebelahnya
+    didDrawPage: () => {
+      frames.forEach(({ x, w, top: y1, bottom, color }) => {
+        doc.setDrawColor(color);
+        doc.setLineWidth(0.7);
+        doc.rect(x, y1, w, bottom - y1, "S");
+      });
+      frames.clear();
     },
   });
 
@@ -561,14 +615,22 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store) {
     y += 3;
   }
 
-  section("HARI SPESIAL", specialDates, 5, (special, x, yy, w) => {
-    doc.setFillColor(toColor(special.color, "#E53935"));
-    doc.circle(x + 1.5, yy + 2, 1.2, "F");
-    put(formatShortDate(special.date), x + 5, yy + 3, { size: 7, bold: true });
-    put(special.name, x + 18, yy + 3, {
+  // Label tanggal berwarna sama dengan kolomnya di tabel
+  section("HARI SPESIAL", specialDates, 4, (special, x, yy, w) => {
+    const color = specialColor(special);
+
+    doc.setFillColor(color);
+    doc.roundedRect(x, yy, 14, 4.6, 1, 1, "F");
+    put(formatShortDate(special.date), x + 7, yy + 3.2, {
+      size: 6.5,
+      bold: true,
+      color: contrastColor(color),
+      align: "center",
+    });
+    put(special.name, x + 16, yy + 3.2, {
       size: 7,
-      color: COLORS.muted,
-      maxWidth: w - 20,
+      bold: true,
+      maxWidth: w - 18,
     });
   });
 
@@ -640,7 +702,7 @@ async function exportSchedulePdf(schedule, cells, logoUrl = "", store) {
  * getCells: () => peta { "employeeId|YYYY-MM-DD": itemId } sesuai isi layar
  * beforeExport: dipanggil dulu, misalnya untuk mengirim perubahan yang tertunda
  * logoUrl: URL atau data URL logo toko (sama dengan yang dipakai invoice)
- * store: { store_name, store_address, whatsapp_store, instagram_store }
+ * store: data toko (store_name/name, store_address/address, dst.)
  */
 export default function ExportScheduleButton({
   schedule,
