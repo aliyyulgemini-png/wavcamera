@@ -995,10 +995,7 @@ export default function AdminEditCameraPage() {
       found.inclusions = `Kelengkapan maksimal ${MAX_TEXT_LENGTH} karakter.`;
     }
 
-    if (galleryDirty && gallery.length === 0) {
-      found.images = "Produk harus memiliki minimal satu gambar.";
-    }
-
+ 
     availableMarketplaces.forEach((marketplace) => {
       const value = (marketplaceUrls[marketplace.id] ?? "").trim();
 
@@ -1082,7 +1079,7 @@ export default function AdminEditCameraPage() {
         savedParts.push("Tautan marketplace");
       }
 
-      if (galleryDirty) {
+          if (galleryDirty) {
         currentPart = "galeri";
 
         const keptItems = gallery.filter((item) => item.kind === "existing");
@@ -1100,8 +1097,12 @@ export default function AdminEditCameraPage() {
           "keep_image_ids",
           JSON.stringify(keptItems.map((item) => item.image.id)),
         );
-        formData.append("primary", tokenOf(gallery[0])); // item pertama = utama
         formData.append("image_order", JSON.stringify(gallery.map(tokenOf)));
+
+        // Item pertama = utama. Galeri kosong = nggak ada gambar utama.
+        if (gallery.length > 0) {
+          formData.append("primary", tokenOf(gallery[0]));
+        }
 
         newItems.forEach(({ file }) => {
           formData.append("images", file);
@@ -1286,8 +1287,7 @@ export default function AdminEditCameraPage() {
           <FormSection
             sectionRef={galleryRef}
             title="Galeri gambar"
-            description="Seret gambar untuk mengatur urutan. Gambar paling kiri atas adalah gambar utama dan tampil pertama di katalog."
-            aside={
+description="Opsional, produk bisa disimpan tanpa foto. Seret gambar untuk mengatur urutan. Gambar paling kiri atas adalah gambar utama."            aside={
               <Tag tone="soft">
                 {totalImages}/{MAX_IMAGES} gambar
               </Tag>
