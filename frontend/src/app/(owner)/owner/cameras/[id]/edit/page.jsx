@@ -1206,7 +1206,7 @@ export default function EditCameraPage() {
       .sort((a, b) => a.marketplace_id.localeCompare(b.marketplace_id));
   }
 
-  function validate() {
+    function validate() {
     const found = {};
 
     if (!form.name.trim()) found.name = "Nama produk wajib diisi.";
@@ -1236,13 +1236,8 @@ export default function EditCameraPage() {
         "Shutter count wajib diisi. Isi 0 jika produk baru.";
     }
 
-    if (galleryDirty && gallery.length === 0) {
-      found.images = "Produk harus memiliki minimal satu gambar.";
-    }
-
     return found;
   }
-
   function focusFirstError(found) {
     const first = FIELD_ORDER.find((name) => found[name]);
 
@@ -1399,7 +1394,7 @@ export default function EditCameraPage() {
         detailsSaved = true;
       }
 
-      if (galleryDirty) {
+            if (galleryDirty) {
         const keptItems = gallery.filter((item) => item.kind === "existing");
         const newItems = gallery.filter((item) => item.kind === "new");
 
@@ -1415,8 +1410,12 @@ export default function EditCameraPage() {
           "keep_image_ids",
           JSON.stringify(keptItems.map((item) => item.image.id)),
         );
-        formData.append("primary", tokenOf(gallery[0])); // item pertama = utama
         formData.append("image_order", JSON.stringify(gallery.map(tokenOf)));
+
+        // Item pertama = utama. Galeri kosong = nggak ada gambar utama.
+        if (gallery.length > 0) {
+          formData.append("primary", tokenOf(gallery[0]));
+        }
 
         newItems.forEach(({ file }) => {
           formData.append("images", file);
