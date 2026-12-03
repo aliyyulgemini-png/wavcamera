@@ -30,7 +30,8 @@ const pickPrimaryId = ({ primary, kept, newImages }) => {
   const currentPrimary = kept.find((image) => image.is_primary);
   if (currentPrimary) return currentPrimary.id;
 
-  return (kept[0] ?? newImages[0]).id;
+  // null = kamera nggak punya foto sama sekali
+  return (kept[0] ?? newImages[0])?.id ?? null;
 };
 
 const processCameraImage = async (file) => {
@@ -79,6 +80,7 @@ const removeUploadedImages = async (paths) => {
     console.error("Failed to clean up camera images:", error);
   }
 };
+
 const updateCameraImages = async (request) => {
   const { id, body = {}, files = [] } = request;
   if (!BUCKET) {
@@ -100,12 +102,9 @@ const updateCameraImages = async (request) => {
     primary: body.primary,
   });
 
-  // Cek jumlah dulu sebelum menyentuh DB atau bucket
+  // Cek jumlah dulu sebelum menyentuh DB atau bucket. 0 foto diperbolehkan
   const finalCount = req.keep_image_ids.length + files.length;
 
-  if (finalCount === 0) {
-    throw new ResponseError(400, "CAMERA_IMAGES_REQUIRED");
-  }
   if (finalCount > MAX_IMAGES) {
     throw new ResponseError(400, "TOO_MANY_CAMERA_IMAGES");
   }
@@ -212,18 +211,21 @@ const updateCameraImages = async (request) => {
           });
         }
 
-        await tx.cameraImage.updateMany({
-          where: {
-            camera_id: req.id,
-            id: { not: primaryId },
-            is_primary: true,
-          },
-          data: { is_primary: false },
-        });
-        await tx.cameraImage.updateMany({
-          where: { camera_id: req.id, id: primaryId },
-          data: { is_primary: true },
-        });
+        // Dilewati kalau kamera jadi tanpa foto
+        if (primaryId) {
+          await tx.cameraImage.updateMany({
+            where: {
+              camera_id: req.id,
+              id: { not: primaryId },
+              is_primary: true,
+            },
+            data: { is_primary: false },
+          });
+          await tx.cameraImage.updateMany({
+            where: { camera_id: req.id, id: primaryId },
+            data: { is_primary: true },
+          });
+        }
 
         const images = await tx.cameraImage.findMany({
           where: { camera_id: req.id },
@@ -277,4 +279,5 @@ const updateCameraImages = async (request) => {
 
   return outcome.images;
 };
+
 export default { updateCameraImages };
