@@ -2,9 +2,9 @@
 
 /* 1. Definisi Variabel CSS Native */
 :root {
-  --background: #d9d9d9;
+  --background: #ededed;
   --foreground: #171717;
-  --primary: #d9d9d9;
+  --primary: #ededed;
   --second: #000000;
   --second2: #dc2626;
   --second3: #2563eb;
@@ -15,7 +15,7 @@
   :root {
     --background: #0a0a0a;
     --foreground: #ededed;
-    --primary: #d9d9d9;
+    --primary: #ededed;
     --second: #000000;
     --second2: #dc2626;
     --second3: #2563eb;
