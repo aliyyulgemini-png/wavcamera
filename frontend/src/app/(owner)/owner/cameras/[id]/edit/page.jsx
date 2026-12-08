@@ -23,6 +23,7 @@ import {
   useUpdateCameraImages,
 } from "../../../../../features/cameras/hooks.js";
 import { useGetCategories } from "../../../../../features/categories/hooks.js";
+import { useGetOnlineSetting } from "../../../../../features/settings/hooks.js";
 import { useGetMarketplaces } from "../../../../../features/marketplaces/hooks.js";
 import { normalizeApiError } from "../../../../../../lib/api/errors.js";
 import notify from "../../../../../../lib/notify.js";
@@ -55,7 +56,7 @@ const CROP_QUALITY = 0.92;
 const CROP_MIN_ROTATION = -180;
 const CROP_MAX_ROTATION = 180;
 
-// Admin hanya mengisi 4 karakter di belakang prefix. Dikirim ke backend sebagai "WAV-XXXX".
+// Admin hanya mengisi 4 karakter di belakang prefix. Dikirim ke backend sebagai "LX-XXXX".
 const SKU_PREFIX = "WAV-";
 const SKU_LENGTH = 4;
 
@@ -124,7 +125,6 @@ function formatMoney(value) {
 
   return `${sign}Rp ${formatThousands(Math.abs(Math.round(number)))}`;
 }
-
 /* True kalau yang diseret adalah file dari komputer (bukan tile galeri). */
 function isFileDrag(event) {
   return Array.from(event.dataTransfer?.types ?? []).includes("Files");
@@ -318,7 +318,7 @@ function FormField({ label, htmlFor, required, children, description, error }) {
   );
 }
 
-/* Input dengan awalan tetap di kiri (Rp, WAV-) */
+/* Input dengan awalan tetap di kiri (Rp, LX-) */
 function PrefixedInput({ prefix, children }) {
   return (
     <div className="flex">
@@ -749,6 +749,11 @@ function PriceSummary({ form, preview }) {
   const discountPercent = hasStrike
     ? Math.round(((strike - price) / strike) * 100)
     : 0;
+  const { data: setting } = useGetOnlineSetting();
+  const finalOnline =
+    price + Math.round((price * (setting?.online_percentage ?? 0)) / 100);
+  const finalCredit =
+    price + Math.round((price * (setting?.credit_percentage ?? 0)) / 100);
 
   return (
     <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-second/30 bg-primary p-4 shadow-xl shadow-second/5 sm:p-8">
@@ -780,7 +785,12 @@ function PriceSummary({ form, preview }) {
         <SummaryRow label="Harga jual">
           {hasPrice ? formatMoney(price) : "—"}
         </SummaryRow>
-
+        <SummaryRow label="Harga online">
+          {hasPrice ? formatMoney(finalOnline) : "—"}
+        </SummaryRow>
+        <SummaryRow label="Harga kredit">
+          {hasPrice ? formatMoney(finalCredit) : "—"}
+        </SummaryRow>
         {form.strikethrough_price !== "" && (
           <SummaryRow label="Harga coret">
             {strike > 0 ? (
@@ -1011,7 +1021,6 @@ export default function EditCameraPage() {
     setForm((previous) => ({ ...previous, [name]: digits }));
     clearError(name);
   }
-
   function updateSku(event) {
     const input = event.target;
     const cursorPosition = input.selectionStart ?? input.value.length;
@@ -1206,7 +1215,7 @@ export default function EditCameraPage() {
       .sort((a, b) => a.marketplace_id.localeCompare(b.marketplace_id));
   }
 
-    function validate() {
+  function validate() {
     const found = {};
 
     if (!form.name.trim()) found.name = "Nama produk wajib diisi.";
@@ -1234,6 +1243,10 @@ export default function EditCameraPage() {
     if (!form.shutter_count.trim()) {
       found.shutter_count =
         "Shutter count wajib diisi. Isi 0 jika produk baru.";
+    }
+
+    if (galleryDirty && gallery.length === 0) {
+      found.images = "Produk harus memiliki minimal satu gambar.";
     }
 
     return found;
@@ -1394,7 +1407,7 @@ export default function EditCameraPage() {
         detailsSaved = true;
       }
 
-            if (galleryDirty) {
+      if (galleryDirty) {
         const keptItems = gallery.filter((item) => item.kind === "existing");
         const newItems = gallery.filter((item) => item.kind === "new");
 

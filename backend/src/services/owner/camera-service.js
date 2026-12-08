@@ -12,7 +12,10 @@ import {
 } from "../../validation/owner/camera-validation.js";
 import { validate } from "../../validation/validation.js";
 import { ResponseError } from "../../error/response-error.js";
-
+import {
+  getPricePercentages,
+  applyPercentage,
+} from "../../utils/online-price.js";
 const BUCKET = process.env.SUPABASE_CAMERA_BUCKET;
 
 const removeUploadedImages = async (paths) => {
@@ -167,7 +170,6 @@ const createCamera = async (request) => {
         serial_number: req.serial_number,
         color: req.color,
         shutter_count: req.shutter_count,
-
         images: {
           create: images,
         },
@@ -330,7 +332,16 @@ const getCamera = async function (request) {
     throw new ResponseError(404, "CAMERA_NOT_FOUND");
   }
   const profit = camera.price - camera.capital;
-  return { ...camera, profit };
+  const { online, credit } = await getPricePercentages();
+
+  return {
+    ...camera,
+    profit,
+    online_percentage: online,
+    final_online_price: applyPercentage(camera.price, online),
+    credit_percentage: credit,
+    final_credit_price: applyPercentage(camera.price, credit),
+  };
 };
 const CAMERA_SCALAR_FIELDS = [
   "name",
@@ -360,7 +371,7 @@ const updateCamera = async (request) => {
     await Promise.all([
       prisma.camera.findUnique({
         where: { id: req.id, is_deleted: false },
-        select: { id: true },
+        select: { id: true, price: true, capital: true },
       }),
       req.category_id
         ? prisma.category.findUnique({

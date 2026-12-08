@@ -7,7 +7,10 @@ import {
 } from "../../validation/admin/camera-validation.js";
 import { getCameraValidation } from "../../validation/owner/camera-validation.js";
 import { validate } from "../../validation/validation.js";
-
+import {
+  getPricePercentages,
+  applyPercentage,
+} from "../../utils/online-price.js";
 const PER_PAGE = 20;
 
 // PENTING: pakai `select`, bukan `include`. `include` ikut mengembalikan semua
@@ -33,6 +36,7 @@ const LIST_SELECT = {
   name: true,
   sku: true,
   price: true,
+  serial_number: true,
   strikethrough_price: true,
   stock: true,
   condition: true,
@@ -72,6 +76,7 @@ const getAllCamera = async (request) => {
     where.OR = [
       { name: { contains: req.search, mode: "insensitive" } },
       { sku: { contains: req.search, mode: "insensitive" } },
+      { serial_number: { contains: req.search, mode: "insensitive" } },
     ];
   }
   if (req.category_id) where.category_id = req.category_id;
@@ -110,7 +115,14 @@ const getCamera = async (request) => {
     throw new ResponseError(404, "CAMERA_NOT_FOUND");
   }
 
-  return camera;
+  // Nilai mentah tidak boleh sampai ke admin
+  const { online, credit } = await getPricePercentages();
+
+  return {
+    ...camera,
+    final_online_price: applyPercentage(camera.price, online),
+    final_credit_price: applyPercentage(camera.price, credit),
+  };
 };
 
 const updateCameraMarketplace = async (request) => {

@@ -29,6 +29,7 @@ import scheduleItemController from "../controller/owner/schedule-item-controller
 import scheduleController from "../controller/owner/schedule-controller.js";
 import scheduleRequestFormController from "../controller/owner/schedule-request-form-controller.js";
 import specialDateController from "../controller/owner/special-date-controller.js";
+import settingController from "../controller/owner/setting-controller.js";
 
 const ownerRouter = express.Router();
 
@@ -236,7 +237,9 @@ ownerRouter.put(
   "/owner/schedule-requests/review",
   scheduleRequestFormController.review,
 );
-
+// di ownerRouter owner (yang sudah pakai middleware auth owner)
+ownerRouter.get("/owner/settings/online", settingController.getOnline);
+ownerRouter.put("/owner/settings/online", settingController.updateOnline);
 // ---------- Tanggal spesial (hari besar, tanggal kembar, dll) ----------
 ownerRouter.get("/owner/special-dates", specialDateController.getAll);
 ownerRouter.get("/owner/special-dates/:id", specialDateController.get);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link.js";
 import {
@@ -16,9 +16,14 @@ import {
   FiUpload,
   FiCheck,
   FiCheckSquare,
+  FiPercent,
+  FiMoreHorizontal,
   FiTrash2,
 } from "react-icons/fi";
-
+import {
+  useGetOnlineSetting,
+  useUpdateOnlineSetting,
+} from "../../../features/settings/hooks.js";
 import CameraFilters from "../../../../components/owner/camera-filters.jsx";
 import CameraCard from "../../../../components/owner/camera-card.jsx";
 import {
@@ -315,7 +320,292 @@ function BulkDeleteModal({ count, isDeleting, onConfirm, onClose }) {
     </div>
   );
 }
+const SAMPLE_PRICE = 10000000;
 
+function toPercent(value) {
+  return Number(String(value).replace(",", ".")) || 0;
+}
+
+function formatRupiah(value) {
+  return new Intl.NumberFormat("id-ID", {
+    style: "currency",
+    currency: "IDR",
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+// Hanya angka, satu koma, maksimal 2 desimal. null = input ditolak.
+function parsePercentInput(raw) {
+  const next = raw.replace(/\./g, ",");
+
+  return /^\d{0,3}(,\d{0,2})?$/.test(next) ? next : null;
+}
+
+function PercentageField({
+  id,
+  label,
+  value,
+  onChange,
+  error,
+  disabled,
+  autoFocus = false,
+  placeholder,
+}) {
+  const percentage = toPercent(value);
+  const samplePrice =
+    SAMPLE_PRICE + Math.round((SAMPLE_PRICE * percentage) / 100);
+
+  return (
+    <div>
+      <label
+        htmlFor={id}
+        className="mb-2 block text-sm font-semibold text-second"
+      >
+        {label}
+      </label>
+
+      <div className="flex">
+        <input
+          id={id}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          autoFocus={autoFocus}
+          value={value}
+          onChange={onChange}
+          disabled={disabled}
+          placeholder={placeholder}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={`${id}-desc`}
+          className={`w-full min-w-0 rounded-l-xl border bg-primary px-4 py-2 text-base tabular-nums text-second outline-none placeholder:text-second/35 focus:ring-4 disabled:cursor-not-allowed disabled:bg-second/5 disabled:text-second/50 ${
+            error
+              ? "border-second2 focus:border-second2 focus:ring-second2/15"
+              : "border-second/30 focus:border-second4 focus:ring-second4/15"
+          }`}
+        />
+        <span
+          aria-hidden="true"
+          className="inline-flex shrink-0 items-center rounded-r-xl border border-l-0 border-second/30 bg-second/5 px-4 text-sm font-medium text-second/60"
+        >
+          %
+        </span>
+      </div>
+
+      {error ? (
+        <p
+          id={`${id}-desc`}
+          role="alert"
+          className="mt-2 flex items-start gap-2 text-sm text-second2"
+        >
+          <FiAlertCircle
+            size={16}
+            className="mt-0.5 shrink-0"
+            aria-hidden="true"
+          />
+          {error}
+        </p>
+      ) : (
+        <p
+          id={`${id}-desc`}
+          className="mt-2 text-sm tabular-nums text-second/60"
+        >
+          Contoh: harga jual {formatRupiah(SAMPLE_PRICE)} menjadi{" "}
+          <span className="font-semibold text-second">
+            {formatRupiah(samplePrice)}
+          </span>
+          .
+        </p>
+      )}
+    </div>
+  );
+}
+
+function OnlinePercentageModal({ onClose }) {
+  const settingQuery = useGetOnlineSetting();
+  const updateSetting = useUpdateOnlineSetting();
+
+  const [online, setOnline] = useState("");
+  const [credit, setCredit] = useState("");
+  const [errors, setErrors] = useState({});
+  const [initialized, setInitialized] = useState(false);
+
+  const isSaving = updateSetting.isPending;
+
+  // Isi input sekali saat data tersimpan sudah dimuat.
+  useEffect(() => {
+    if (initialized || !settingQuery.data) return;
+
+    const { online_percentage, credit_percentage } = settingQuery.data;
+    const show = (value) =>
+      value == null ? "" : String(value).replace(".", ",");
+
+    setOnline(show(online_percentage));
+    setCredit(show(credit_percentage));
+    setInitialized(true);
+  }, [initialized, settingQuery.data]);
+
+  useEffect(() => {
+    function handleKey(event) {
+      if (event.key === "Escape" && !isSaving) onClose();
+    }
+
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [isSaving, onClose]);
+
+  function handleChange(setter, key) {
+    return (event) => {
+      const next = parsePercentInput(event.target.value);
+      if (next === null) return;
+
+      setter(next);
+      setErrors((previous) => ({ ...previous, [key]: undefined }));
+    };
+  }
+
+  function validateField(value) {
+    if (value === "") return "Wajib diisi. Isi 0 jika tidak ada tambahan.";
+    if (toPercent(value) > 100) return "Persentase maksimal 100%.";
+    return undefined;
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+
+    if (isSaving) return;
+
+    const found = {
+      online: validateField(online),
+      credit: validateField(credit),
+    };
+
+    setErrors(found);
+
+    if (found.online || found.credit) return;
+
+    try {
+      await updateSetting.mutateAsync({
+        online_percentage: toPercent(online),
+        credit_percentage: toPercent(credit),
+      });
+      notify.success("Up harga berhasil disimpan.");
+      onClose();
+    } catch (saveError) {
+      notify.error(normalizeApiError(saveError).message);
+    }
+  }
+
+  const isLoading = settingQuery.isPending;
+  const isLoadError = settingQuery.isError;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm"
+      onClick={isSaving ? undefined : onClose}
+    >
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="online-percentage-title"
+        onSubmit={handleSubmit}
+        noValidate
+        className="w-full max-w-md rounded-2xl border border-second/30 bg-primary p-4 shadow-2xl sm:p-8"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-grad text-primary shadow-lg shadow-second4/20">
+            <FiPercent size={16} aria-hidden="true" />
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isSaving}
+            aria-label="Tutup modal"
+            className="disabled:opacity-40"
+          >
+            <FiX size={16} aria-hidden="true" />
+          </button>
+        </div>
+
+        <h2
+          id="online-percentage-title"
+          className="mt-4 text-lg font-bold text-second"
+        >
+          Up harga
+        </h2>
+
+        <p className="mt-2 text-sm leading-relaxed text-second/60">
+          Berlaku untuk semua produk, termasuk yang sudah ada. Harga akhir =
+          harga jual + (harga jual × persentase).
+        </p>
+
+        {isLoadError ? (
+          <div
+            role="alert"
+            className="mt-4 flex flex-col items-start gap-4 rounded-xl border border-second2/30 bg-second2/5 p-4"
+          >
+            <p className="text-sm font-medium text-second2">
+              Gagal memuat persentase saat ini.
+            </p>
+            <button
+              type="button"
+              onClick={() => settingQuery.refetch()}
+              className={`${BTN_BASE} bg-grad text-primary shadow-lg shadow-second4/25 hover:opacity-90 ${FOCUS_RING}`}
+            >
+              Coba lagi
+            </button>
+          </div>
+        ) : (
+          <div className="mt-4 flex flex-col gap-4">
+            <PercentageField
+              id="online-percentage"
+              label="Harga online"
+              value={online}
+              onChange={handleChange(setOnline, "online")}
+              error={errors.online}
+              disabled={isLoading || isSaving}
+              autoFocus
+              placeholder={isLoading ? "Memuat…" : "10"}
+            />
+
+            <PercentageField
+              id="credit-percentage"
+              label="Harga kredit"
+              value={credit}
+              onChange={handleChange(setCredit, "credit")}
+              error={errors.credit}
+              disabled={isLoading || isSaving}
+              placeholder={isLoading ? "Memuat…" : "15"}
+            />
+          </div>
+        )}
+
+        <div className="mt-8 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <CancelButton type="button" onClick={onClose} disabled={isSaving}>
+            Batal
+          </CancelButton>
+
+          <button
+            type="submit"
+            disabled={isLoading || isLoadError || isSaving}
+            aria-busy={isSaving}
+            className={`${BTN_BASE} bg-grad text-primary shadow-lg shadow-second4/25 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS_RING}`}
+          >
+            {isSaving && (
+              <FiLoader
+                className="animate-spin motion-reduce:animate-none"
+                size={16}
+                aria-hidden="true"
+              />
+            )}
+            {isSaving ? "Menyimpan…" : "Simpan"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
 /* ------------------------------- Selection -------------------------------- */
 
 /* Foto utama dari data list kamera. Sesuaikan jika nama field-nya berbeda. */
@@ -464,7 +754,126 @@ function SelectionBar({
     </div>
   );
 }
+/* ------------------------------ Menu Lainnya ------------------------------ */
 
+const MENU_ITEM_CLASS = `flex w-full items-center gap-2 rounded-xl px-4 py-2 text-left text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`;
+
+function MenuItem({ icon: Icon, children, onClick, disabled, active = false }) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      disabled={disabled}
+      className={`${MENU_ITEM_CLASS} ${
+        active ? "bg-second4/10 text-second4" : "text-second hover:bg-second/5"
+      }`}
+    >
+      <Icon size={16} aria-hidden="true" />
+      {children}
+    </button>
+  );
+}
+
+function MoreActionsMenu({
+  selectMode,
+  canSelect,
+  canExport,
+  onToggleSelect,
+  onOpenPercentage,
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+
+    function handlePointer(event) {
+      if (!containerRef.current?.contains(event.target)) setOpen(false);
+    }
+
+    function handleKey(event) {
+      if (event.key === "Escape") setOpen(false);
+    }
+
+    document.addEventListener("pointerdown", handlePointer);
+    document.addEventListener("keydown", handleKey);
+
+    return () => {
+      document.removeEventListener("pointerdown", handlePointer);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className="relative w-full sm:w-auto">
+      <button
+        type="button"
+        onClick={() => setOpen((previous) => !previous)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className={`${BTN_BASE} w-full border ${FOCUS_RING} ${
+          open || selectMode
+            ? "border-second4 text-second4"
+            : "border-second/30 text-second hover:border-second4 hover:text-second4"
+        }`}
+      >
+        <FiMoreHorizontal size={16} aria-hidden="true" />
+        Lainnya
+      </button>
+
+      {/* Tetap ter-mount (hanya disembunyikan) supaya proses export tidak
+          terputus kalau menu tertutup. */}
+      <div
+        role="menu"
+        aria-label="Aksi produk lainnya"
+        className={
+          open
+            ? "absolute right-0 top-full z-40 mt-2 w-full rounded-2xl border border-second/30 bg-primary p-2 shadow-2xl shadow-second/10 sm:w-64"
+            : "hidden"
+        }
+      >
+        <MenuItem
+          icon={FiCheckSquare}
+          active={selectMode}
+          disabled={!canSelect}
+          onClick={() => {
+            onToggleSelect();
+            setOpen(false);
+          }}
+        >
+          {selectMode ? "Selesai memilih" : "Pilih produk"}
+        </MenuItem>
+
+        <Link
+          href="/owner/cameras/import"
+          role="menuitem"
+          onClick={() => setOpen(false)}
+          className={`${MENU_ITEM_CLASS} text-second hover:bg-second/5`}
+        >
+          <FiUpload size={16} aria-hidden="true" />
+          Import Excel
+        </Link>
+
+        <MenuItem
+          icon={FiPercent}
+          onClick={() => {
+            onOpenPercentage();
+            setOpen(false);
+          }}
+        >
+          Up harga
+        </MenuItem>
+
+        <div className="my-2 h-px bg-second/10" aria-hidden="true" />
+
+        <div role="none">
+          <ExportCamerasButton disabled={!canExport} />
+        </div>
+      </div>
+    </div>
+  );
+}
 /* ---------------------------------- Page ---------------------------------- */
 
 export default function CamerasPage() {
@@ -483,7 +892,7 @@ export default function CamerasPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [showCategoryRequiredModal, setShowCategoryRequiredModal] =
     useState(false);
-
+  const [showOnlineModal, setShowOnlineModal] = useState(false);
   // Mode pilih + hapus massal. Pilihan bertahan saat pindah halaman/filter.
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
@@ -714,30 +1123,17 @@ export default function CamerasPage() {
             isFetching={isFetching}
             ariaLabel="Perbarui data produk"
           ></RefreshButton>
-          <button
-            type="button"
-            onClick={() =>
+
+          <MoreActionsMenu
+            selectMode={selectMode}
+            canSelect={totalCameras > 0}
+            canExport={totalCameras > 0}
+            onToggleSelect={() =>
               selectMode ? exitSelectMode() : setSelectMode(true)
             }
-            disabled={totalCameras === 0}
-            aria-pressed={selectMode}
-            className={`${BTN_BASE} border disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING} ${
-              selectMode
-                ? "border-second4 text-second4"
-                : "border-second/30 text-second hover:border-second4 hover:text-second4"
-            }`}
-          >
-            <FiCheckSquare size={16} aria-hidden="true" />
-            {selectMode ? "Selesai memilih" : "Pilih"}
-          </button>
-          <Link
-            href="/owner/cameras/import"
-            className={`${BTN_BASE} border border-second/30 text-second hover:border-second4 hover:text-second4 ${FOCUS_RING}`}
-          >
-            <FiUpload size={16} aria-hidden="true" />
-            Import Excel
-          </Link>
-          <ExportCamerasButton disabled={totalCameras === 0} />
+            onOpenPercentage={() => setShowOnlineModal(true)}
+          />
+
           <PrimaryButton
             type="button"
             onClick={handleCreateCamera}
@@ -931,6 +1327,9 @@ export default function CamerasPage() {
         <CategoryRequiredModal
           onClose={() => setShowCategoryRequiredModal(false)}
         />
+      )}
+      {showOnlineModal && (
+        <OnlinePercentageModal onClose={() => setShowOnlineModal(false)} />
       )}
     </div>
   );

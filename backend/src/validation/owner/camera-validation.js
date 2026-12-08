@@ -74,7 +74,7 @@ export const updateCameraValidation = Joi.object({
   shutter_count: Joi.string().trim().max(20),
   marketplace: marketplaceSchema,
   capital: Joi.number().min(0).optional(),
-  strikethrough_price: Joi.number().min(0).optional(),
+  strikethrough_price: Joi.number().min(0).allow(null).optional(),
 }).or(
   "name",
   "price",

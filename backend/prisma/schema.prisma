@@ -144,6 +144,8 @@ model Camera {
   shutter_count       String?
   is_deleted          Boolean                 @default(false)
   capital             Int
+  online_price        Int?
+  online_percentage   Float?
   strikethrough_price Int? // harga coret, opsional. Laba kamera = price - modal, dihitung saat dikirim ke client (tidak disimpan)
   images              CameraImage[]
   marketplaceLinks    CameraMarketplaceLink[]
@@ -697,4 +699,11 @@ model SpecialDate {
 
   @@index([date])
   @@map("special_dates")
+}
+
+model StoreSetting {
+  id                Int      @id @default(1)
+  online_percentage Float    @default(0)
+  credit_percentage Float    @default(0)
+  updated_at        DateTime @updatedAt
 }
