@@ -14,6 +14,8 @@ import {
 } from "../validation/user-validation.js";
 import { validate } from "../validation/validation.js";
 import crypto from "node:crypto";
+import { issueSession } from "../utils/auth-tokens.js";
+import { checkPassword, setPassword } from "../utils/password.js";
 function emailLockKey(email) {
   const hash = crypto.createHash("md5").update(email.toLowerCase()).digest();
   return hash.readBigInt64BE(0);
@@ -100,91 +102,34 @@ const revokeSession = async (accessToken) => {
 };
 const login = async function (request) {
   const req = validate(loginUserValidation, request);
-  const { data: authData, error: authError } =
-    await createAuthClient().auth.signInWithPassword({
-      email: req.email,
-      password: req.password,
-    });
 
-  if (authError) {
-    console.log("SUPABASE LOGIN ERROR:", authError.message, authError.status);
-    if (authError.message.includes("Email not confirmed")) {
-      throw new ResponseError(403, "EMAIL_NOT_VERIVIED");
-    }
-    if (authError.message.includes("Invalid login credentials")) {
-      throw new ResponseError(401, "INCORRECT_EMAIL_OR_PASSWORD");
-    }
-    if (authError.message.toLowerCase().includes("banned")) {
-      throw new ResponseError(403, "ACCOUNT_SUSPEND");
-    }
-    throw new ResponseError(500, authError.message);
-  }
-
-  const supabaseId = authData.user.id;
-  const supabaseEmail = authData.user.email;
-  if (!supabaseEmail) {
-    throw new ResponseError(500, "SUPABASE_EMAIL_MISSING");
-  }
-  const session = authData.session;
-
-  // Hanya akun yang sudah terdaftar di sistem (owner / admin undangan) yang boleh
-  // masuk. Login TIDAK lagi membuat user baru, supaya akun Supabase sembarang
-  // tidak otomatis jadi admin.
-  let user = await prisma.user.findUnique({
-    where: { supabase_id: supabaseId },
-    select: { id: true, email: true, name: true, role: true, is_active: true },
+  const user = await prisma.user.findFirst({
+    where: { email: { equals: req.email, mode: "insensitive" } },
+    select: {
+      id: true,
+      supabase_id: true,
+      email: true,
+      name: true,
+      role: true,
+      is_active: true,
+    },
   });
 
-  if (!user) {
-    await revokeSession(session.access_token);
+  const { status } = await checkPassword(user?.supabase_id, req.password);
+
+  if (!user || status === "invalid") {
     throw new ResponseError(401, "INCORRECT_EMAIL_OR_PASSWORD");
   }
-
-  if (!user.is_active) {
-    await revokeSession(session.access_token);
+  if (status === "unconfirmed") {
+    throw new ResponseError(403, "EMAIL_NOT_VERIVIED");
+  }
+  if (status === "banned" || !user.is_active) {
     throw new ResponseError(403, "ACCOUNT_SUSPEND");
   }
 
-  // Sinkronkan email kalau diubah lewat Supabase (verifikasi ganti email)
-  if (user.email !== supabaseEmail) {
-    try {
-      user = await prisma.$transaction(async (tx) => {
-        const updated = await tx.user.update({
-          where: { id: user.id },
-          data: { email: supabaseEmail },
-          select: {
-            id: true,
-            email: true,
-            name: true,
-            role: true,
-            is_active: true,
-          },
-        });
-
-        await tx.employee.updateMany({
-          where: { user_id: user.id },
-          data: { email: supabaseEmail },
-        });
-
-        return updated;
-      });
-    } catch (e) {
-      await revokeSession(session.access_token);
-      if (e.code === "P2002") {
-        throw new ResponseError(409, "EMAIL_CONFLICT");
-      }
-      throw e;
-    }
-  }
-
-  // Token TIDAK dikembalikan di body. Controller menaruhnya di cookie httpOnly.
   return {
     user: { email: user.email, name: user.name, role: user.role },
-    session: {
-      access_token: session.access_token,
-      refresh_token: session.refresh_token,
-      expires_in: session.expires_in,
-    },
+    session: issueSession(user.supabase_id),
   };
 };
 
@@ -224,24 +169,17 @@ const updatePassword = async function (request) {
     throw new ResponseError(404, "USER_NOT_FOUND");
   }
 
-  // 1. Verifikasi password lama menggunakan client terpisah
-  const verifyClient = createAuthClient();
-
-  const { error: verifyError } = await verifyClient.auth.signInWithPassword({
-    email: user.email,
-    password: req.current_password,
-  });
-
-  if (verifyError) {
+  const { status } = await checkPassword(
+    user.supabase_id,
+    req.current_password,
+  );
+  if (status !== "ok") {
     throw new ResponseError(400, "CURRENT_PASSWORD_INVALID");
   }
 
-  // 2. Ganti password setelah password lama terverifikasi
-  const { error } = await supabase.auth.admin.updateUserById(user.supabase_id, {
-    password: req.new_password,
-  });
-
-  if (error) {
+  try {
+    await setPassword(user.supabase_id, req.new_password);
+  } catch (error) {
     console.error("UPDATE PASSWORD ERROR:", error.message);
     throw new ResponseError(400, "PASSWORD_UPDATE_FAILED");
   }
@@ -257,6 +195,7 @@ const setPin = async function (request) {
     where: { id: req.id },
     select: {
       email: true,
+      supabase_id: true,
       employee: { select: { id: true, is_active: true } },
     },
   });
@@ -268,12 +207,11 @@ const setPin = async function (request) {
     throw new ResponseError(409, "ATTENDANCE_NOT_ENABLED");
   }
 
-  const { error } = await createAuthClient().auth.signInWithPassword({
-    email: user.email,
-    password: req.current_password,
-  });
-
-  if (error) {
+  const { status } = await checkPassword(
+    user.supabase_id,
+    req.current_password,
+  );
+  if (status !== "ok") {
     throw new ResponseError(400, "CURRENT_PASSWORD_INVALID");
   }
 
@@ -380,18 +318,7 @@ const updateEmail = async (request, access_token) => {
   };
 };
 const logout = async (access_token) => {
-  if (!access_token) {
-    throw new ResponseError(401, "UNAUTHORIZED");
-  }
-
-  // scope "local" = cuma session ini. "global" akan logout semua device.
-  const { error } = await supabase.auth.admin.signOut(access_token, "local");
-
-  if (error) {
-    logger.error("SUPABASE LOGOUT ERROR", error);
-    throw new ResponseError(500, "LOGOUT_FAILED");
-  }
-
+  if (!access_token) throw new ResponseError(401, "UNAUTHORIZED");
   return { message: "LOGGED_OUT" };
 };
 export default {

@@ -1,4 +1,4 @@
-import { supabase, createAuthClient } from "../application/supabase.js";
+import { issueSession, verifyToken } from "../utils/auth-tokens.js";
 import { prisma } from "../lib/database.js";
 import {
   getAllowedOrigins,
@@ -25,44 +25,6 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 // berkali-kali. Request yang bersamaan berbagi SATU hasil refresh. Hasilnya
 // disimpan 10 detik (sama dengan "refresh token reuse interval" Supabase) untuk
 // request yang sudah terkirim dengan cookie lama sebelum cookie baru sampai.
-const REFRESH_SHARE_MS = 10_000;
-const refreshCache = new Map();
-
-function refreshSessionOnce(refreshToken) {
-  const cached = refreshCache.get(refreshToken);
-  if (cached) return cached;
-
-  // Client baru untuk setiap refresh, jangan pakai client bersama.
-  const promise = createAuthClient().auth.refreshSession({
-    refresh_token: refreshToken,
-  });
-
-  const timer = setTimeout(
-    () => refreshCache.delete(refreshToken),
-    REFRESH_SHARE_MS,
-  );
-  timer.unref?.();
-  refreshCache.set(refreshToken, promise);
-
-  // Hasil gagal tidak perlu dibagikan, request berikutnya boleh mencoba lagi.
-  const forget = () => {
-    clearTimeout(timer);
-    if (refreshCache.get(refreshToken) === promise) {
-      refreshCache.delete(refreshToken);
-    }
-  };
-  promise.then(({ data, error }) => {
-    if (error || !data?.session) forget();
-  }, forget);
-
-  return promise;
-}
-
-// Gangguan di sisi Supabase (bukan token salah) tidak boleh membuat user logout.
-const isUpstreamFailure = (error) =>
-  Boolean(error) &&
-  (error.name === "AuthRetryableFetchError" ||
-    (typeof error.status === "number" && error.status >= 500));
 
 // Request yang mengubah data dan memakai COOKIE harus datang dari frontend kita.
 // (Pelindung CSRF. Request dengan header Authorization tidak terkena CSRF.)
@@ -128,51 +90,39 @@ export const authMiddleware = async (req, res, next) => {
       return res.status(401).json({ errors: "UNAUTHORIZED" });
     }
 
-    let user = null;
+    let supabaseId = null;
     let refreshedSession = null;
 
     // 2. Validasi access token
     if (accessToken) {
-      const { data, error } = await supabase.auth.getUser(accessToken);
-
-      if (error) {
-        if (isUpstreamFailure(error)) {
-          return res.status(503).json({ errors: "AUTH_SERVICE_UNAVAILABLE" });
-        }
-        debug("access token tidak valid:", error.message);
+      const payload = verifyToken(accessToken, "access");
+      if (payload) {
+        supabaseId = payload.sub;
       } else {
-        user = data.user;
+        debug("access token tidak valid / kedaluwarsa");
       }
     }
 
     // 3. Access token tidak valid / tidak ada: coba refresh
-    if (!user && refreshToken) {
-      const { data, error } = await refreshSessionOnce(refreshToken);
-
-      if (error || !data?.session) {
-        if (isUpstreamFailure(error)) {
-          return res.status(503).json({ errors: "AUTH_SERVICE_UNAVAILABLE" });
-        }
-        debug("refresh gagal:", error?.message);
-        // Cookie TIDAK dihapus di sini: request lain yang bersamaan bisa saja
-        // baru berhasil refresh, dan menghapus akan membuang cookie barunya.
-        // Cookie dihapus oleh endpoint login dan logout.
+    if (!supabaseId && refreshToken) {
+      const payload = verifyToken(refreshToken, "refresh");
+      if (!payload) {
+        debug("refresh token tidak valid");
         return res.status(401).json({ errors: "SESSION_EXPIRED" });
       }
-
-      refreshedSession = data.session;
-      user = data.user ?? data.session.user;
+      supabaseId = payload.sub;
+      refreshedSession = issueSession(supabaseId);
       accessToken = refreshedSession.access_token;
     }
 
     // 4. Harus ada user
-    if (!user) {
+    if (!supabaseId) {
       return res.status(401).json({ errors: "UNAUTHORIZED" });
     }
 
     // 5. Ambil user dari database lokal, termasuk role dan status aktif
     const prismaUser = await prisma.user.findUnique({
-      where: { supabase_id: user.id },
+      where: { supabase_id: supabaseId },
       select: {
         id: true,
         supabase_id: true,
@@ -182,7 +132,6 @@ export const authMiddleware = async (req, res, next) => {
         is_active: true,
       },
     });
-
     if (!prismaUser) {
       return res.status(401).json({ errors: "USER_DATABASE_MISMATCH" });
     }
