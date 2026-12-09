@@ -1,16 +1,23 @@
-/** @type {import('next').NextConfig} */
 const API_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "");
 
 if (!API_URL) {
   throw new Error("NEXT_PUBLIC_API_URL belum diset");
 }
 
+/** @type {import('next').NextConfig} */
 const nextConfig = {
   devIndicators: false,
   images: {
     unoptimized: true,
-
     remotePatterns: [
+      // R2 (ganti dengan hostname dari R2_PUBLIC_URL di backend,
+      // misalnya cdn.domainmu.com atau pub-xxxx.r2.dev)
+      {
+        protocol: "https",
+        hostname: "cdn.domainmu.com",
+        pathname: "/**",
+      },
+      // Supabase: biarkan sampai semua gambar lama sudah dipindah ke R2
       {
         protocol: "https",
         hostname: "wdivgrgyywklfwhwsxug.supabase.co",

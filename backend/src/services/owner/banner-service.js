@@ -1,6 +1,13 @@
 import crypto from "node:crypto";
 
-import { supabase } from "../../application/supabase.js";
+import {
+  R2_BUCKET,
+  R2_PUBLIC_URL,
+  putObject,
+  removeObjects,
+  listKeys,
+  r2PublicUrl,
+} from "../../application/r2.js";
 import { ResponseError } from "../../error/response-error.js";
 import { prisma } from "../../lib/database.js";
 import { processImage } from "../../utils/process-image.js";
@@ -11,8 +18,6 @@ import {
   updateBannerValidation,
 } from "../../validation/owner/banner-validation.js";
 import { validate } from "../../validation/validation.js";
-
-const BUCKET = process.env.SUPABASE_BANNER_BUCKET;
 
 // Batas aman untuk endpoint publik, supaya query nggak pernah tanpa batas
 const MAX_PUBLIC_BANNERS = 50;
@@ -33,7 +38,7 @@ const BANNER_SELECT = {
 // yang sebelumnya memegangnya (take-over), dalam satu transaksi.
 
 const assertBucket = () => {
-  if (!BUCKET) {
+  if (!R2_BUCKET || !R2_PUBLIC_URL) {
     throw new ResponseError(500, "BANNER_BUCKET_NOT_CONFIGURED");
   }
 };
@@ -59,19 +64,14 @@ const processBanner = async (file) => {
 const storeBanner = async (bannerId, buffer) => {
   const path = `banners/${bannerId}/${crypto.randomUUID()}.webp`;
 
-  const { error } = await supabase.storage.from(BUCKET).upload(path, buffer, {
-    contentType: "image/webp",
-    cacheControl: "3600",
-    upsert: false,
-  });
-
-  if (error) {
+  try {
+    await putObject(path, buffer, "image/webp");
+  } catch (error) {
     console.error("Banner upload failed:", error);
     throw new ResponseError(500, "BANNER_UPLOAD_FAILED");
   }
 
-  const { data } = supabase.storage.from(BUCKET).getPublicUrl(path);
-  return { path, url: data.publicUrl };
+  return { path, url: r2PublicUrl(path) };
 };
 
 // Nggak pernah melempar error: dipakai setelah DB berubah atau di jalur rollback,
@@ -80,15 +80,10 @@ const removeFiles = async (paths) => {
   if (!paths.length) return;
 
   try {
-    const { data, error } = await supabase.storage.from(BUCKET).remove(paths);
-    if (error) throw error;
+    const failed = await removeObjects(paths);
 
-    // remove() yang ditolak policy tidak error, hanya mengembalikan array kosong
-    if ((data?.length ?? 0) !== paths.length) {
-      console.error("Banner file not fully removed:", {
-        paths,
-        removed: data?.length ?? 0,
-      });
+    if (failed.length) {
+      console.error("Banner file not fully removed:", { paths, failed });
     }
   } catch (error) {
     console.error("Failed to remove banner file:", { paths, error });
@@ -96,33 +91,28 @@ const removeFiles = async (paths) => {
 };
 
 const removeBannerFolder = async (bannerId) => {
-  const folder = `banners/${bannerId}`;
+  // Trailing slash penting supaya banners/1 nggak ikut menyapu banners/10
+  const prefix = `banners/${bannerId}/`;
 
   try {
-    const { data: files, error } = await supabase.storage
-      .from(BUCKET)
-      .list(folder, { limit: 100 });
-
-    if (error) throw error;
-
-    await removeFiles((files ?? []).map((file) => `${folder}/${file.name}`));
+    await removeFiles(await listKeys(prefix));
   } catch (error) {
     console.error("Failed to clean up banner folder:", { bannerId, error });
   }
 };
 
-// Public URL jadi path di bucket. Hanya path di folder banner ini yang
+// Public URL jadi key di bucket. Hanya key di folder banner ini yang
 // dikembalikan, jadi URL aneh di DB nggak bisa dipakai menghapus file lain.
+// URL yang bukan dari R2 kita (misalnya data lama dari Supabase) dilewati.
 const getStoragePath = (bannerId, bannerUrl) => {
-  const marker = `/object/public/${BUCKET}/`;
-  const index = bannerUrl.indexOf(marker);
-  if (index === -1) return null;
+  if (!bannerUrl || !R2_PUBLIC_URL) return null;
+
+  const prefix = `${R2_PUBLIC_URL}/`;
+  if (!bannerUrl.startsWith(prefix)) return null;
 
   let path;
   try {
-    path = decodeURIComponent(
-      bannerUrl.slice(index + marker.length).split("?")[0],
-    );
+    path = decodeURIComponent(bannerUrl.slice(prefix.length).split("?")[0]);
   } catch {
     return null;
   }

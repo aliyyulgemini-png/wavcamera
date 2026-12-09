@@ -1,7 +1,14 @@
 import crypto from "node:crypto";
 
 import { prisma } from "../../lib/database.js";
-import { supabase } from "../../application/supabase.js";
+import {
+  R2_BUCKET,
+  R2_PUBLIC_URL,
+  putObject,
+  removeObjects,
+  listKeys,
+  r2PublicUrl,
+} from "../../application/r2.js";
 import { processImage } from "../../utils/process-image.js";
 import {
   createCameraValidation,
@@ -16,14 +23,18 @@ import {
   getPricePercentages,
   applyPercentage,
 } from "../../utils/online-price.js";
-const BUCKET = process.env.SUPABASE_CAMERA_BUCKET;
 
+// Nggak pernah melempar error, supaya nggak menimpa error asli di catch pemanggil
 const removeUploadedImages = async (paths) => {
-  if (!paths.length || !BUCKET) return;
+  if (!paths.length) return;
 
-  const { error } = await supabase.storage.from(BUCKET).remove(paths);
+  try {
+    const failed = await removeObjects(paths);
 
-  if (error) {
+    if (failed.length) {
+      console.error("Failed to clean up camera images:", failed);
+    }
+  } catch (error) {
     console.error("Failed to clean up camera images:", error);
   }
 };
@@ -31,7 +42,7 @@ const MAX_IMAGES = 12;
 
 const createCamera = async (request) => {
   const { user: authenticatedUser, body, files = [] } = request;
-  if (!BUCKET) {
+  if (!R2_BUCKET || !R2_PUBLIC_URL) {
     throw new ResponseError(500, "CAMERA_BUCKET_NOT_CONFIGURED");
   }
 
@@ -129,25 +140,17 @@ const createCamera = async (request) => {
 
       const path = `cameras/${cameraId}/${crypto.randomUUID()}.webp`;
 
-      const { error: uploadError } = await supabase.storage
-        .from(BUCKET)
-        .upload(path, buffer, {
-          contentType: "image/webp",
-          cacheControl: "3600",
-          upsert: false,
-        });
-
-      if (uploadError) {
+      try {
+        await putObject(path, buffer, "image/webp");
+      } catch (uploadError) {
         console.error("Camera image upload failed:", uploadError);
         throw new ResponseError(500, "CAMERA_IMAGE_UPLOAD_FAILED");
       }
 
       uploadedPaths.push(path);
 
-      const { data } = supabase.storage.from(BUCKET).getPublicUrl(path);
-
       images.push({
-        image_url: data.publicUrl,
+        image_url: r2PublicUrl(path),
         is_primary: i === 0,
       });
     }
@@ -475,30 +478,20 @@ const updateCamera = async (request) => {
 // Hapus semua file di folder kamera. Nggak pernah melempar error:
 // kamera sudah terhapus dari DB, jadi kegagalan di sini cuma di-log.
 const removeCameraFolder = async (cameraId) => {
-  const folder = `cameras/${cameraId}`;
+  // Trailing slash penting supaya cameras/1 nggak ikut menyapu cameras/10
+  const prefix = `cameras/${cameraId}/`;
 
   try {
-    const { data: files, error } = await supabase.storage
-      .from(BUCKET)
-      .list(folder, { limit: 100 });
+    const keys = await listKeys(prefix);
+    if (!keys.length) return;
 
-    if (error) throw error;
-    if (!files?.length) return;
+    const failed = await removeObjects(keys);
 
-    const paths = files.map((file) => `${folder}/${file.name}`);
-
-    const { data: removed, error: removeError } = await supabase.storage
-      .from(BUCKET)
-      .remove(paths);
-
-    if (removeError) throw removeError;
-
-    // remove() yang ditolak policy tidak error, hanya mengembalikan array kosong
-    if ((removed?.length ?? 0) !== paths.length) {
+    if (failed.length) {
       console.error("Camera images not fully removed:", {
         cameraId,
-        expected: paths.length,
-        removed: removed?.length ?? 0,
+        expected: keys.length,
+        failed,
       });
     }
   } catch (error) {
@@ -509,7 +502,7 @@ const deleteCamera = async (request) => {
   const req = validate(deleteCameraValidation, request);
   // Cek di awal: kalau config salah, jangan sampai kamera terhapus
   // tapi filenya nggak bisa dibersihkan
-  if (!BUCKET) {
+  if (!R2_BUCKET) {
     throw new ResponseError(500, "CAMERA_BUCKET_NOT_CONFIGURED");
   }
 

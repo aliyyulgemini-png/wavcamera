@@ -1,6 +1,12 @@
 import crypto from "node:crypto";
 
-import { supabase } from "../../application/supabase.js";
+import {
+  R2_QC_BUCKET,
+  removeObjects,
+  createUploadUrl,
+  createDownloadUrl,
+  headObject,
+} from "../../application/r2.js";
 import { ResponseError } from "../../error/response-error.js";
 import { prisma } from "../../lib/database.js";
 import {
@@ -16,8 +22,10 @@ import {
 import { validate } from "../../validation/validation.js";
 
 const PER_PAGE = 20;
-const BUCKET = process.env.SUPABASE_QC_BUCKET;
 const SIGNED_URL_SECONDS = 3600;
+// Upload video 50 MB di jaringan lambat butuh waktu, tapi URL hanya perlu
+// valid saat request PUT dimulai
+const UPLOAD_URL_SECONDS = 900;
 const MB = 1024 * 1024;
 
 const MEDIA_RULES = {
@@ -140,33 +148,39 @@ const blankToNull = (value) =>
       : value;
 
 const assertBucket = () => {
-  if (!BUCKET) throw new ResponseError(500, "QC_BUCKET_NOT_CONFIGURED");
+  if (!R2_QC_BUCKET) throw new ResponseError(500, "QC_BUCKET_NOT_CONFIGURED");
 };
 
+// Nggak pernah melempar error: dipakai setelah DB berubah atau di jalur rollback,
+// jadi kegagalan di sini cuma di-log.
 const removeFiles = async (paths) => {
-  if (!paths.length || !BUCKET) return;
+  if (!paths.length || !R2_QC_BUCKET) return;
 
   try {
-    const { error } = await supabase.storage.from(BUCKET).remove(paths);
-    if (error) throw error;
+    const failed = await removeObjects(paths, R2_QC_BUCKET);
+
+    if (failed.length) {
+      console.error("QC files not fully removed:", { paths, failed });
+    }
   } catch (error) {
     console.error("Failed to remove QC file:", { paths, error });
   }
 };
 
+// Presigned GET dihitung lokal (tanpa request jaringan), jadi murah walau banyak
 const signPaths = async (paths) => {
   const urls = new Map();
-  if (!paths.length || !BUCKET) return urls;
+  if (!paths.length || !R2_QC_BUCKET) return urls;
 
   try {
-    const { data, error } = await supabase.storage
-      .from(BUCKET)
-      .createSignedUrls(paths, SIGNED_URL_SECONDS);
-    if (error) throw error;
+    const signed = await Promise.all(
+      paths.map(async (path) => [
+        path,
+        await createDownloadUrl(path, SIGNED_URL_SECONDS, R2_QC_BUCKET),
+      ]),
+    );
 
-    for (const row of data ?? []) {
-      if (row.signedUrl) urls.set(row.path, row.signedUrl);
-    }
+    for (const [path, url] of signed) urls.set(path, url);
   } catch (error) {
     console.error("Failed to sign QC media:", error);
   }
@@ -513,12 +527,15 @@ const deleteQc = async (request) => {
   return { message: "QC_DELETED" };
 };
 
-const createUploadUrl = async (request) => {
+// Browser upload langsung ke R2 lewat PUT ke `signed_url`, dengan header
+// `headers` persis seperti yang dikembalikan (Content-Type harus sama).
+const createUploadUrlForQc = async (request) => {
   const req = validate(qcUploadUrlValidation, request);
   assertBucket();
 
   const rule = MEDIA_RULES[req.kind];
-  const ext = rule.types[req.content_type.toLowerCase()];
+  const contentType = req.content_type.toLowerCase();
+  const ext = rule.types[contentType];
   if (!ext) {
     throw new ResponseError(400, "UNSUPPORTED_MEDIA_TYPE", {
       allowed: Object.keys(rule.types),
@@ -542,36 +559,37 @@ const createUploadUrl = async (request) => {
   }
 
   const path = `qc/${req.id}/${crypto.randomUUID()}.${ext}`;
-  const { data, error } = await supabase.storage
-    .from(BUCKET)
-    .createSignedUploadUrl(path);
 
-  if (error || !data) {
+  let signedUrl;
+  try {
+    signedUrl = await createUploadUrl(
+      path,
+      contentType,
+      UPLOAD_URL_SECONDS,
+      R2_QC_BUCKET,
+    );
+  } catch (error) {
     console.error("QC signed upload url failed:", error);
     throw new ResponseError(500, "QC_UPLOAD_URL_FAILED");
   }
 
   return {
-    bucket: BUCKET,
     path,
-    token: data.token,
-    signed_url: data.signedUrl,
+    signed_url: signedUrl,
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    expires_in: UPLOAD_URL_SECONDS,
     max_size: rule.max_size,
   };
 };
 
-const findUploaded = async (id, path) => {
-  const name = path.split("/").pop();
-
-  const { data, error } = await supabase.storage
-    .from(BUCKET)
-    .list(`qc/${id}`, { limit: 10, search: name });
-  if (error) {
+const findUploaded = async (path) => {
+  try {
+    return await headObject(path, R2_QC_BUCKET);
+  } catch (error) {
     console.error("QC upload check failed:", error);
     throw new ResponseError(500, "QC_UPLOAD_CHECK_FAILED");
   }
-
-  return (data ?? []).find((file) => file.name === name) ?? null;
 };
 
 const addMedia = async (request) => {
@@ -594,11 +612,11 @@ const addMedia = async (request) => {
   });
   if (existing) throw new ResponseError(409, "MEDIA_ALREADY_ADDED");
 
-  const file = await findUploaded(req.id, req.path);
+  const file = await findUploaded(req.path);
   if (!file) throw new ResponseError(400, "MEDIA_NOT_UPLOADED");
 
-  const size = file.metadata?.size ?? 0;
-  const contentType = file.metadata?.mimetype ?? null;
+  const size = file.size ?? 0;
+  const contentType = file.contentType ?? null;
 
   if (contentType && !rule.types[contentType.toLowerCase()]) {
     await removeFiles([req.path]);
@@ -695,7 +713,7 @@ export default {
   updateQc,
   setStatus,
   deleteQc,
-  createUploadUrl,
+  createUploadUrl: createUploadUrlForQc,
   addMedia,
   deleteMedia,
 };

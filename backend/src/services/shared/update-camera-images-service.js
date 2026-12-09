@@ -1,11 +1,16 @@
-import { supabase } from "../../application/supabase.js";
+import {
+  R2_BUCKET,
+  R2_PUBLIC_URL,
+  putObject,
+  removeObjects,
+  r2PublicUrl,
+} from "../../application/r2.js";
 import { ResponseError } from "../../error/response-error.js";
 import { prisma } from "../../lib/database.js";
 import { processImage } from "../../utils/process-image.js";
 import { updateCameraImagesValidation } from "../../validation/shared/update-camera-images-validation.js";
 import { validate } from "../../validation/validation.js";
 import crypto from "node:crypto";
-const BUCKET = process.env.SUPABASE_CAMERA_BUCKET;
 const MAX_IMAGES = 12;
 
 const planImageChanges = (existingImages, keepIds) => {
@@ -53,15 +58,26 @@ const processCameraImage = async (file) => {
 // Public URL jadi path di bucket. Hanya path di folder kamera ini yang
 // dikembalikan, jadi URL aneh di DB nggak bisa dipakai menghapus file lain.
 const getStoragePath = (cameraId, imageUrl) => {
-  const marker = `/object/public/${BUCKET}/`;
-  const index = imageUrl.indexOf(marker);
-  if (index === -1) return null;
+  let rest;
+  const r2Prefix = `${R2_PUBLIC_URL}/`;
+
+  if (imageUrl.startsWith(r2Prefix)) {
+    rest = imageUrl.slice(r2Prefix.length);
+  } else {
+    // URL lama Supabase: .../storage/v1/object/public/<bucket>/<path>
+    const marker = "/storage/v1/object/public/";
+    const index = imageUrl.indexOf(marker);
+    if (index === -1) return null;
+    rest = imageUrl
+      .slice(index + marker.length)
+      .split("/")
+      .slice(1)
+      .join("/");
+  }
 
   let path;
   try {
-    path = decodeURIComponent(
-      imageUrl.slice(index + marker.length).split("?")[0],
-    );
+    path = decodeURIComponent(rest.split("?")[0]);
   } catch {
     return null;
   }
@@ -70,20 +86,21 @@ const getStoragePath = (cameraId, imageUrl) => {
     ? path
     : null;
 };
-
 const removeUploadedImages = async (paths) => {
-  if (!paths.length || !BUCKET) return;
+  if (!paths.length || !R2_BUCKET) return;
 
-  const { error } = await supabase.storage.from(BUCKET).remove(paths);
-
-  if (error) {
+  try {
+    const errors = await removeObjects(paths);
+    if (errors.length) {
+      console.error("Failed to clean up camera images:", errors);
+    }
+  } catch (error) {
     console.error("Failed to clean up camera images:", error);
   }
 };
-
 const updateCameraImages = async (request) => {
   const { id, body = {}, files = [] } = request;
-  if (!BUCKET) {
+  if (!R2_BUCKET || !R2_PUBLIC_URL) {
     throw new ResponseError(500, "CAMERA_BUCKET_NOT_CONFIGURED");
   }
 
@@ -149,25 +166,17 @@ const updateCameraImages = async (request) => {
 
   try {
     for (const buffer of buffers) {
-      const path = `cameras/${req.id}/${crypto.randomUUID()}.webp`;
+      const key = `cameras/${req.id}/${crypto.randomUUID()}.webp`;
 
-      const { error: uploadError } = await supabase.storage
-        .from(BUCKET)
-        .upload(path, buffer, {
-          contentType: "image/webp",
-          cacheControl: "3600",
-          upsert: false,
-        });
-
-      if (uploadError) {
-        console.error("Camera image upload failed:", uploadError);
+      try {
+        await putObject(key, buffer, "image/webp");
+      } catch (error) {
+        console.error("Camera image upload failed:", error);
         throw new ResponseError(500, "CAMERA_IMAGE_UPLOAD_FAILED");
       }
 
-      uploadedPaths.push(path);
-
-      const { data } = supabase.storage.from(BUCKET).getPublicUrl(path);
-      newImages.push({ id: crypto.randomUUID(), image_url: data.publicUrl });
+      uploadedPaths.push(key);
+      newImages.push({ id: crypto.randomUUID(), image_url: r2PublicUrl(key) });
     }
 
     outcome = await prisma.$transaction(
