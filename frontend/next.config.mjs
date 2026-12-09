@@ -14,7 +14,7 @@ const nextConfig = {
       // misalnya cdn.domainmu.com atau pub-xxxx.r2.dev)
       {
         protocol: "https",
-        hostname: "cdn.domainmu.com",
+        hostname: "pub-58febafba0c5455a81ea6dfe772ba885.r2.dev",
         pathname: "/**",
       },
       // Supabase: biarkan sampai semua gambar lama sudah dipindah ke R2
