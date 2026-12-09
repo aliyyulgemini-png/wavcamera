@@ -13,7 +13,7 @@ import {
 /*  - supabase : client Supabase yang sudah dipakai untuk upload foto QC      */
 /* -------------------------------------------------------------------------- */
 import api from "../../../lib/api/client.js";
-import { supabase } from "../../../lib/supabase.js";
+import { putToR2 } from "../../../lib/upload-to-r2.js";
 import { getNextOpening, getReportHistory } from "./api.js";
 
 const BASE = "/admin/daily-reports";
@@ -125,13 +125,11 @@ export function useUploadProof() {
       });
       const upload = permission.data.data;
 
-      const { error } = await supabase.storage
-        .from(upload.bucket)
-        .uploadToSignedUrl(upload.path, upload.token, file);
-
-      if (error) {
-        throw new Error("Gagal mengunggah file ke penyimpanan.");
-      }
+      await putToR2(
+        upload.signed_url,
+        file,
+        upload.headers ?? { "Content-Type": file.type },
+      );
 
       const response = await api.put(`${BASE}/${id}/proof`, {
         path: upload.path,

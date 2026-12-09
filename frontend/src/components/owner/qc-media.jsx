@@ -15,7 +15,7 @@ import {
   requestQcMediaUpload,
 } from "../../app/features/qc/api.js";
 import { useDeleteQcMedia } from "../../app/features/qc/hooks.js";
-import { supabase } from "../../lib/supabase.js";
+import { putToR2 } from "../../lib/upload-to-r2.js";
 import { compressVideo } from "../../lib/compress-video.js";
 import notify from "../../lib/notify.js";
 import { BTN_BASE, FOCUS_RING, Tag, describeQcError } from "./qc-shared.jsx";
@@ -134,10 +134,7 @@ export default function QcMedia({ qc }) {
         content_type: prepared.type || type,
       });
 
-      const { error } = await supabase.storage
-        .from(ticket.bucket)
-        .uploadToSignedUrl(ticket.path, ticket.token, prepared);
-      if (error) throw error;
+      await putToR2(ticket.signed_url, prepared, ticket.headers);
 
       patchJob(id, { stage: "save" });
       await registerQcMedia(qc.id, { kind, path: ticket.path });
