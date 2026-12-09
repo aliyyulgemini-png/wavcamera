@@ -16,6 +16,9 @@ export const R2_PUBLIC_URL = process.env.R2_PUBLIC_URL?.replace(/\/$/, "");
 // lewat presigned URL.
 export const R2_QC_BUCKET = process.env.R2_QC_BUCKET;
 
+// Bucket private (bukti transfer laporan harian). Sama: tanpa domain publik.
+export const R2_DAILY_REPORT_BUCKET = process.env.R2_DAILY_REPORT_BUCKET;
+
 const r2 = new S3Client({
   region: "auto",
   endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,

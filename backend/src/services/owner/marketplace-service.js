@@ -1,6 +1,13 @@
 import crypto from "node:crypto";
 
-import { supabase } from "../../application/supabase.js";
+import {
+  R2_BUCKET,
+  R2_PUBLIC_URL,
+  putObject,
+  removeObjects,
+  listKeys,
+  r2PublicUrl,
+} from "../../application/r2.js";
 import { ResponseError } from "../../error/response-error.js";
 import { prisma } from "../../lib/database.js";
 import { processImage } from "../../utils/process-image.js";
@@ -13,7 +20,6 @@ import {
 } from "../../validation/owner/marketplace-validation.js";
 import { validate } from "../../validation/validation.js";
 
-const BUCKET = process.env.SUPABASE_MARKETPLACE_BUCKET;
 const MAX_LISTED_CAMERAS = 10;
 
 const MARKETPLACE_SELECT = {
@@ -24,6 +30,8 @@ const MARKETPLACE_SELECT = {
 };
 
 const UPDATABLE_FIELDS = ["name", "is_active"];
+
+const isStorageConfigured = () => Boolean(R2_BUCKET && R2_PUBLIC_URL);
 
 const processLogo = async (file) => {
   try {
@@ -44,19 +52,14 @@ const processLogo = async (file) => {
 const storeLogo = async (marketplaceId, buffer) => {
   const path = `marketplaces/${marketplaceId}/${crypto.randomUUID()}.webp`;
 
-  const { error } = await supabase.storage.from(BUCKET).upload(path, buffer, {
-    contentType: "image/webp",
-    cacheControl: "3600",
-    upsert: false,
-  });
-
-  if (error) {
+  try {
+    await putObject(path, buffer, "image/webp");
+  } catch (error) {
     console.error("Marketplace logo upload failed:", error);
     throw new ResponseError(500, "LOGO_UPLOAD_FAILED");
   }
 
-  const { data } = supabase.storage.from(BUCKET).getPublicUrl(path);
-  return { path, url: data.publicUrl };
+  return { path, url: r2PublicUrl(path) };
 };
 
 // Nggak pernah melempar error: dipakai setelah DB berubah atau di jalur rollback,
@@ -65,15 +68,10 @@ const removeFiles = async (paths) => {
   if (!paths.length) return;
 
   try {
-    const { data, error } = await supabase.storage.from(BUCKET).remove(paths);
-    if (error) throw error;
+    const failed = await removeObjects(paths);
 
-    // remove() yang ditolak policy tidak error, hanya mengembalikan array kosong
-    if ((data?.length ?? 0) !== paths.length) {
-      console.error("Marketplace logo not fully removed:", {
-        paths,
-        removed: data?.length ?? 0,
-      });
+    if (failed.length) {
+      console.error("Marketplace logo not fully removed:", { paths, failed });
     }
   } catch (error) {
     console.error("Failed to remove marketplace logo:", { paths, error });
@@ -81,16 +79,11 @@ const removeFiles = async (paths) => {
 };
 
 const removeMarketplaceFolder = async (marketplaceId) => {
-  const folder = `marketplaces/${marketplaceId}`;
+  // Trailing slash penting supaya marketplaces/1 nggak ikut menyapu marketplaces/10
+  const prefix = `marketplaces/${marketplaceId}/`;
 
   try {
-    const { data: files, error } = await supabase.storage
-      .from(BUCKET)
-      .list(folder, { limit: 100 });
-
-    if (error) throw error;
-
-    await removeFiles((files ?? []).map((file) => `${folder}/${file.name}`));
+    await removeFiles(await listKeys(prefix));
   } catch (error) {
     console.error("Failed to clean up marketplace folder:", {
       marketplaceId,
@@ -99,19 +92,18 @@ const removeMarketplaceFolder = async (marketplaceId) => {
   }
 };
 
-// Public URL jadi path di bucket. Hanya path di folder marketplace ini yang
+// Public URL jadi key di bucket. Hanya key di folder marketplace ini yang
 // dikembalikan, jadi URL aneh di DB nggak bisa dipakai menghapus file lain.
-// URL yang bukan dari bucket kita (misalnya data lama) dilewati.
+// URL yang bukan dari R2 kita (misalnya data lama dari Supabase) dilewati.
 const getStoragePath = (marketplaceId, logoUrl) => {
-  const marker = `/object/public/${BUCKET}/`;
-  const index = logoUrl.indexOf(marker);
-  if (index === -1) return null;
+  if (!logoUrl || !R2_PUBLIC_URL) return null;
+
+  const prefix = `${R2_PUBLIC_URL}/`;
+  if (!logoUrl.startsWith(prefix)) return null;
 
   let path;
   try {
-    path = decodeURIComponent(
-      logoUrl.slice(index + marker.length).split("?")[0],
-    );
+    path = decodeURIComponent(logoUrl.slice(prefix.length).split("?")[0]);
   } catch {
     return null;
   }
@@ -125,7 +117,7 @@ const getStoragePath = (marketplaceId, logoUrl) => {
 const createMarketplace = async (request) => {
   const { body = {}, file } = request;
 
-  if (!BUCKET) {
+  if (!isStorageConfigured()) {
     throw new ResponseError(500, "MARKETPLACE_BUCKET_NOT_CONFIGURED");
   }
 
@@ -202,7 +194,7 @@ const getMarketplace = async (request) => {
 const updateMarketplace = async (request) => {
   const { id, body = {}, file } = request;
 
-  if (!BUCKET) {
+  if (!isStorageConfigured()) {
     throw new ResponseError(500, "MARKETPLACE_BUCKET_NOT_CONFIGURED");
   }
 
@@ -296,7 +288,7 @@ const deleteMarketplace = async (request) => {
 
   // Cek di awal: kalau config salah, jangan sampai marketplace terhapus
   // tapi filenya nggak bisa dibersihkan
-  if (!BUCKET) {
+  if (!isStorageConfigured()) {
     throw new ResponseError(500, "MARKETPLACE_BUCKET_NOT_CONFIGURED");
   }
 

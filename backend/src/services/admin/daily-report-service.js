@@ -1,6 +1,12 @@
 import crypto from "node:crypto";
 
-import { supabase } from "../../application/supabase.js";
+import {
+  R2_DAILY_REPORT_BUCKET,
+  removeObjects,
+  createUploadUrl,
+  createDownloadUrl,
+  headObject,
+} from "../../application/r2.js";
 import { ResponseError } from "../../error/response-error.js";
 import { prisma } from "../../lib/database.js";
 import {
@@ -21,8 +27,9 @@ import { validate } from "../../validation/validation.js";
 const PER_PAGE = 20;
 const MAX_INT = 2147483647;
 const MAX_ENTRIES = 500;
-const BUCKET = process.env.SUPABASE_DAILY_REPORT_BUCKET;
 const SIGNED_URL_SECONDS = 3600;
+// URL upload hanya perlu valid saat request PUT dimulai
+const UPLOAD_URL_SECONDS = 900;
 const MB = 1024 * 1024;
 
 const PROOF_RULE = {
@@ -156,30 +163,40 @@ const writeLog = (tx, reportId, actor, action, detail) =>
   });
 
 const assertBucket = () => {
-  if (!BUCKET) throw new ResponseError(500, "REPORT_BUCKET_NOT_CONFIGURED");
+  if (!R2_DAILY_REPORT_BUCKET) {
+    throw new ResponseError(500, "REPORT_BUCKET_NOT_CONFIGURED");
+  }
 };
 
+// Nggak pernah melempar error: dipakai setelah DB berubah atau di jalur rollback,
+// jadi kegagalan di sini cuma di-log.
 const removeFiles = async (paths) => {
-  if (!paths.length || !BUCKET) return;
+  if (!paths.length || !R2_DAILY_REPORT_BUCKET) return;
 
   try {
-    const { error } = await supabase.storage.from(BUCKET).remove(paths);
-    if (error) throw error;
+    const failed = await removeObjects(paths, R2_DAILY_REPORT_BUCKET);
+
+    if (failed.length) {
+      console.error("Daily report files not fully removed:", {
+        paths,
+        failed,
+      });
+    }
   } catch (error) {
     console.error("Failed to remove daily report file:", { paths, error });
   }
 };
 
+// Presigned GET dihitung lokal (tanpa request jaringan)
 const signPath = async (path) => {
-  if (!path || !BUCKET) return null;
+  if (!path || !R2_DAILY_REPORT_BUCKET) return null;
 
   try {
-    const { data, error } = await supabase.storage
-      .from(BUCKET)
-      .createSignedUrls([path], SIGNED_URL_SECONDS);
-    if (error) throw error;
-
-    return data?.[0]?.signedUrl ?? null;
+    return await createDownloadUrl(
+      path,
+      SIGNED_URL_SECONDS,
+      R2_DAILY_REPORT_BUCKET,
+    );
   } catch (error) {
     console.error("Failed to sign daily report proof:", error);
     return null;
@@ -845,13 +862,16 @@ const deleteEntry = async (request, user) => {
   return fetchDetail(req.id);
 };
 
+// Browser upload langsung ke R2 lewat PUT ke `signed_url`, dengan header
+// `headers` persis seperti yang dikembalikan (Content-Type harus sama).
 const createProofUploadUrl = async (request, user) => {
   const actor = actorOf(user);
   const req = validate(proofUploadUrlValidation, request);
   assertCanSettle(actor);
   assertBucket();
 
-  const ext = PROOF_RULE.types[req.content_type.toLowerCase()];
+  const contentType = req.content_type.toLowerCase();
+  const ext = PROOF_RULE.types[contentType];
   if (!ext) {
     throw new ResponseError(400, "UNSUPPORTED_MEDIA_TYPE", {
       allowed: Object.keys(PROOF_RULE.types),
@@ -866,36 +886,37 @@ const createProofUploadUrl = async (request, user) => {
   if (report.remitted) throw new ResponseError(409, "PROOF_LOCKED");
 
   const path = `daily-reports/${req.id}/${crypto.randomUUID()}.${ext}`;
-  const { data, error } = await supabase.storage
-    .from(BUCKET)
-    .createSignedUploadUrl(path);
 
-  if (error || !data) {
+  let signedUrl;
+  try {
+    signedUrl = await createUploadUrl(
+      path,
+      contentType,
+      UPLOAD_URL_SECONDS,
+      R2_DAILY_REPORT_BUCKET,
+    );
+  } catch (error) {
     console.error("Daily report signed upload url failed:", error);
     throw new ResponseError(500, "REPORT_UPLOAD_URL_FAILED");
   }
 
   return {
-    bucket: BUCKET,
     path,
-    token: data.token,
-    signed_url: data.signedUrl,
+    signed_url: signedUrl,
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    expires_in: UPLOAD_URL_SECONDS,
     max_size: PROOF_RULE.max_size,
   };
 };
 
-const findUploaded = async (id, path) => {
-  const name = path.split("/").pop();
-
-  const { data, error } = await supabase.storage
-    .from(BUCKET)
-    .list(`daily-reports/${id}`, { limit: 10, search: name });
-  if (error) {
+const findUploaded = async (path) => {
+  try {
+    return await headObject(path, R2_DAILY_REPORT_BUCKET);
+  } catch (error) {
     console.error("Daily report upload check failed:", error);
     throw new ResponseError(500, "REPORT_UPLOAD_CHECK_FAILED");
   }
-
-  return (data ?? []).find((file) => file.name === name) ?? null;
 };
 
 const setProof = async (request, user) => {
@@ -915,11 +936,11 @@ const setProof = async (request, user) => {
   });
   if (!owned) throw new ResponseError(404, "REPORT_NOT_FOUND");
 
-  const file = await findUploaded(req.id, req.path);
+  const file = await findUploaded(req.path);
   if (!file) throw new ResponseError(400, "PROOF_NOT_UPLOADED");
 
-  const size = file.metadata?.size ?? 0;
-  const contentType = file.metadata?.mimetype ?? null;
+  const size = file.size ?? 0;
+  const contentType = file.contentType ?? null;
 
   if (contentType && !PROOF_RULE.types[contentType.toLowerCase()]) {
     await removeFiles([req.path]);

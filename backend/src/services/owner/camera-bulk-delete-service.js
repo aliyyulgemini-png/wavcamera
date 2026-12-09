@@ -1,36 +1,28 @@
-import { supabase } from "../../application/supabase.js";
+import { R2_BUCKET, listKeys, removeObjects } from "../../application/r2.js";
 import { ResponseError } from "../../error/response-error.js";
 import { prisma } from "../../lib/database.js";
 import { bulkDeleteCameraValidation } from "../../validation/owner/camera-bulk-delete-validation.js";
 import { validate } from "../../validation/validation.js";
 
-const BUCKET = process.env.SUPABASE_CAMERA_BUCKET;
 const CLEANUP_CONCURRENCY = 5;
 
+// Nggak pernah melempar error: kamera sudah terhapus dari DB,
+// jadi kegagalan di sini cuma di-log.
 const removeCameraFolder = async (cameraId) => {
-  const folder = `cameras/${cameraId}`;
+  // Trailing slash penting supaya cameras/1 nggak ikut menyapu cameras/10
+  const prefix = `cameras/${cameraId}/`;
 
   try {
-    const { data: files, error } = await supabase.storage
-      .from(BUCKET)
-      .list(folder, { limit: 100 });
+    const keys = await listKeys(prefix);
+    if (!keys.length) return;
 
-    if (error) throw error;
-    if (!files?.length) return;
+    const failed = await removeObjects(keys);
 
-    const paths = files.map((file) => `${folder}/${file.name}`);
-
-    const { data: removed, error: removeError } = await supabase.storage
-      .from(BUCKET)
-      .remove(paths);
-
-    if (removeError) throw removeError;
-
-    if ((removed?.length ?? 0) !== paths.length) {
+    if (failed.length) {
       console.error("Camera images not fully removed:", {
         cameraId,
-        expected: paths.length,
-        removed: removed?.length ?? 0,
+        expected: keys.length,
+        failed,
       });
     }
   } catch (error) {
@@ -49,7 +41,7 @@ const removeFolders = async (ids) => {
 const deleteCameras = async (request) => {
   const req = validate(bulkDeleteCameraValidation, request);
 
-  if (!BUCKET) {
+  if (!R2_BUCKET) {
     throw new ResponseError(500, "CAMERA_BUCKET_NOT_CONFIGURED");
   }
 
