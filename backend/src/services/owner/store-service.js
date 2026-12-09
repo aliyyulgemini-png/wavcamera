@@ -1,6 +1,12 @@
 import crypto from "node:crypto";
 
-import { supabase } from "../../application/supabase.js";
+import {
+  R2_BUCKET,
+  R2_PUBLIC_URL,
+  putObject,
+  removeObjects,
+  r2PublicUrl,
+} from "../../application/r2.js";
 import { ResponseError } from "../../error/response-error.js";
 import { prisma } from "../../lib/database.js";
 import { processImage } from "../../utils/process-image.js";
@@ -9,8 +15,6 @@ import {
   updateStoreValidation,
 } from "../../validation/owner/store-validation.js";
 import { validate } from "../../validation/validation.js";
-
-const BUCKET = process.env.SUPABASE_STORE_BUCKET;
 
 const STORE_SELECT = {
   id: true,
@@ -42,6 +46,8 @@ const OPTIONAL_TEXT_FIELDS = [
 
 const emptyToNull = (value) => (value === "" ? null : value);
 
+const isStorageConfigured = () => Boolean(R2_BUCKET && R2_PUBLIC_URL);
+
 const processStoreImage = async (file, kind) => {
   try {
     return await processImage(file.buffer, IMAGE_OPTIONS[kind]);
@@ -67,15 +73,10 @@ const removeFiles = async (paths) => {
   if (!paths.length) return;
 
   try {
-    const { data, error } = await supabase.storage.from(BUCKET).remove(paths);
-    if (error) throw error;
+    const failed = await removeObjects(paths);
 
-    // remove() yang ditolak policy tidak error, hanya mengembalikan array kosong
-    if ((data?.length ?? 0) !== paths.length) {
-      console.error("Store images not fully removed:", {
-        paths,
-        removed: data?.length ?? 0,
-      });
+    if (failed.length) {
+      console.error("Store images not fully removed:", { paths, failed });
     }
   } catch (error) {
     console.error("Failed to remove store images:", { paths, error });
@@ -85,19 +86,14 @@ const removeFiles = async (paths) => {
 const uploadStoreImage = async (storeId, kind, buffer) => {
   const path = `store/${storeId}/${kind}-${crypto.randomUUID()}.webp`;
 
-  const { error } = await supabase.storage.from(BUCKET).upload(path, buffer, {
-    contentType: "image/webp",
-    cacheControl: "3600",
-    upsert: false,
-  });
-
-  if (error) {
+  try {
+    await putObject(path, buffer, "image/webp");
+  } catch (error) {
     console.error("Store image upload failed:", error);
     throw new ResponseError(500, "STORE_IMAGE_UPLOAD_FAILED");
   }
 
-  const { data } = supabase.storage.from(BUCKET).getPublicUrl(path);
-  return { path, url: data.publicUrl };
+  return { path, url: r2PublicUrl(path) };
 };
 
 // Kalau salah satu gagal, yang sudah ter-upload dihapus lagi
@@ -120,19 +116,18 @@ const uploadImages = async (storeId, buffers) => {
   return result;
 };
 
-// Public URL jadi path di bucket. Hanya path di folder store ini yang
+// Public URL jadi key di bucket. Hanya key di folder store ini yang
 // dikembalikan, jadi URL aneh di DB nggak bisa dipakai menghapus file lain.
-// URL yang bukan dari bucket kita (misalnya data lama) dilewati.
+// URL yang bukan dari R2 kita (misalnya data lama dari Supabase) dilewati.
 const getStoragePath = (storeId, url) => {
-  if (!url) return null;
+  if (!url || !R2_PUBLIC_URL) return null;
 
-  const marker = `/object/public/${BUCKET}/`;
-  const index = url.indexOf(marker);
-  if (index === -1) return null;
+  const prefix = `${R2_PUBLIC_URL}/`;
+  if (!url.startsWith(prefix)) return null;
 
   let path;
   try {
-    path = decodeURIComponent(url.slice(index + marker.length).split("?")[0]);
+    path = decodeURIComponent(url.slice(prefix.length).split("?")[0]);
   } catch {
     return null;
   }
@@ -147,7 +142,7 @@ const createStore = async (request) => {
   const logoFile = files.logo?.[0];
   const bannerFile = files.main_banner?.[0];
 
-  if (!BUCKET) {
+  if (!isStorageConfigured()) {
     throw new ResponseError(500, "STORE_BUCKET_NOT_CONFIGURED");
   }
 
@@ -222,7 +217,7 @@ const updateStore = async (request) => {
   const logoFile = files.logo?.[0];
   const bannerFile = files.main_banner?.[0];
 
-  if (!BUCKET) {
+  if (!isStorageConfigured()) {
     throw new ResponseError(500, "STORE_BUCKET_NOT_CONFIGURED");
   }
 
