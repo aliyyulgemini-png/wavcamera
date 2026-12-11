@@ -1245,10 +1245,6 @@ export default function EditCameraPage() {
         "Shutter count wajib diisi. Isi 0 jika produk baru.";
     }
 
-    if (galleryDirty && gallery.length === 0) {
-      found.images = "Produk harus memiliki minimal satu gambar.";
-    }
-
     return found;
   }
   function focusFirstError(found) {
