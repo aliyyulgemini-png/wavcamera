@@ -230,7 +230,7 @@ const getAllCamera = async (request) => {
 
   const where = { is_deleted: false };
 
-  if (req.search) {
+    if (req.search) {
     const search = req.search.trim();
 
     where.OR = [
@@ -242,6 +242,12 @@ const getAllCamera = async (request) => {
       },
       {
         sku: {
+          contains: search,
+          mode: "insensitive",
+        },
+      },
+      {
+        serial_number: {
           contains: search,
           mode: "insensitive",
         },
